@@ -27,6 +27,7 @@ class AppHarness {
     Closure httpGetResponder = null             // (params) -> [status: n, data: body]; null = throw
     List<List> subscriptions = []
     Map<String, FakeDevice> children = [:]      // child devices by DNI
+    List<Map> rooms = []                        // getRooms(): [id, name, deviceIds]
     String childDriverError = null              // set to make addChildDevice throw (driver not installed)
     def script
 
@@ -88,6 +89,7 @@ class AppHarness {
                 s.metaClass.removeAllInUseGlobalVar = { -> true }
                 s.metaClass.runInMillis = { long ms, String m, Map o = null -> h.scheduled << [method: m, delay: ms / 1000.0] }
                 s.metaClass.getSettings = { -> h.settings }
+                s.metaClass.getRooms = { -> h.rooms }
             })
     }
 

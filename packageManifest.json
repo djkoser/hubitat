@@ -1,7 +1,7 @@
 {
   "packageName": "David Koser's Hubitat Apps & Drivers",
   "author": "David Koser",
-  "version": "1.32.0",
+  "version": "1.33.0",
   "minimumHEVersion": "2.2.0",
   "documentationLink": "https://github.com/djkoser/hubitat/blob/main/README.md",
   "communityLink": "",
@@ -76,6 +76,14 @@
       "name": "Garage Doors",
       "namespace": "djkoser",
       "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/heads/main/garage-doors.groovy",
+      "required": false,
+      "oauth": false
+    },
+    {
+      "id": "d3766659-7ab3-45cc-bb0d-b51d18563185",
+      "name": "Scenes",
+      "namespace": "djkoser",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/heads/main/scenes.groovy",
       "required": false,
       "oauth": false
     }

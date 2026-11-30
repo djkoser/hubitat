@@ -25,7 +25,7 @@ import support.ImportPolicy
  *   syntax (singleThreaded, described command arguments, capability "AirQuality").
  * hubitat_ci lets file and socket classes through, so ImportPolicy also checks every script's
  * imports and fully-qualified java.io/nio/net references against the hub's allowlist.
- * Platform calls newer than the harness (hub variables, runInMillis) are shimmed for apps.
+ * Platform calls newer than the harness (hub variables, runInMillis, getRooms) are shimmed for apps.
  * @CompileStatic is stripped before compiling: the hub accepts it, but hubitat_ci's
  * script-rewriting customizers crash (NPE in class generation) on statically compiled methods.
  */
@@ -44,6 +44,7 @@ class CompileSpec extends Specification {
         s.metaClass.addInUseGlobalVar = { v -> true }
         s.metaClass.removeAllInUseGlobalVar = { -> true }
         s.metaClass.runInMillis = { long ms, String m, Map o = null -> }
+        s.metaClass.getRooms = { -> [] }
     }
 
     static String harnessText(File f) { f.text.replaceAll(/@(groovy\.transform\.)?CompileStatic\b/, '') }
