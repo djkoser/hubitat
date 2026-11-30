@@ -1,11 +1,11 @@
 {
   "packageName": "David Koser's Hubitat Apps & Drivers",
   "author": "David Koser",
-  "version": "1.30.0",
+  "version": "1.31.0",
   "minimumHEVersion": "2.2.0",
   "documentationLink": "https://github.com/djkoser/hubitat/blob/main/README.md",
   "communityLink": "",
-  "dateReleased": "2026-11-25",
+  "dateReleased": "2026-11-30",
   "category": "Convenience",
   "tags": [
     "Climate Control",
@@ -36,6 +36,14 @@
       "name": "Safety Monitor",
       "namespace": "djkoser",
       "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/heads/main/safety-monitor.groovy",
+      "required": false,
+      "oauth": false
+    },
+    {
+      "id": "82232794-f85f-480e-95d6-bb4c87d7dfd0",
+      "name": "Sensor Window Trigger",
+      "namespace": "djkoser",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/heads/main/sensor-window-trigger.groovy",
       "required": false,
       "oauth": false
     },

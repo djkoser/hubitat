@@ -17,8 +17,8 @@ class BathroomHumidityFansSpec extends Specification {
     def setup() {
         hub = new AppHarness("bathroom-humidity-fans.groovy",
             [refSensor: ref, bathroomCount: 2, logEnable: false,
-             bathName_1: "Master Bathroom", fan_1: fan, bathSensor_1: bath, ledDevice_1: null, ledChannel_1: null, ledNormalMode_1: "Default",
-             bathName_2: "Guest Bathroom", fan_2: guestFan, bathSensor_2: guestBath, ledDevice_2: null, ledChannel_2: null, ledNormalMode_2: "Default"])
+             bathName_1: "Master Bathroom", fan_1: fan, control_1: null, paddleType_1: null, bathSensor_1: bath, ledDevice_1: null, ledChannel_1: null, ledNormalMode_1: "Default",
+             bathName_2: "Guest Bathroom", fan_2: guestFan, control_2: null, paddleType_2: null, bathSensor_2: guestBath, ledDevice_2: null, ledChannel_2: null, ledNormalMode_2: "Default"])
         hub.state.clear()
     }
 
@@ -257,5 +257,135 @@ class BathroomHumidityFansSpec extends Specification {
         then:
         hub.subscriptions.count { it[1] == "switch" } == 1
         !hub.state.containsKey("b2")
+    }
+
+    // ── Control switch (fan switch in smart bulb mode) ───────────────────────
+
+    FakeDevice ctrl = new FakeDevice(id: 900, displayName: "Master Shower Fan Control", states: [switch: "off"])
+
+    private void proxy(String type = "updown") {
+        hub.settings.control_1 = ctrl; hub.settings.paddleType_1 = type
+        fan.states.pushed = null
+    }
+    private void press(int b, String name = "pushed") { hub.script.buttonHandler(hub.event(fan, name, b.toString())) }
+    private void ctrlEvent(String v, String type = "digital") { hub.script.fanHandler(hub.event(ctrl, "switch", v, type)) }
+    private void relayEvent(String v, String type = "digital") { hub.script.relayHandler(hub.event(fan, "switch", v, type)) }
+    private void humidOn() {
+        humidity(60); ctrlEvent("on"); relayEvent("on")    // echoes of the app's own commands
+        fan.calls.clear(); ctrl.calls.clear()
+    }
+
+    def "subscribes to the control switch, the relay and its buttons"() {
+        given: proxy()
+        when: hub.script.updated()
+        then:
+        hub.subscriptions.any { it[0].is(ctrl) && it[1] == "switch" }
+        hub.subscriptions.any { it[0].is(fan) && it[1] == "pushed" }
+        hub.subscriptions.any { it[0].is(fan) && it[1] == "doubleTapped" }
+        !hub.subscriptions.any { it[0].is(fan) && it[1] == "switch" && it[2] == "fanHandler" }
+    }
+
+    def "auto-on switches the control switch and the fan"() {
+        given: proxy()
+        when: humidity(60)
+        then:
+        ctrl.commandNames() == ["on"]
+        fan.commandNames() == ["on"]
+    }
+
+    def "a refused paddle off never switches the fan off"() {
+        given: proxy(); humidOn()
+        when: press(2)
+        then:
+        !fan.calls.any { it[0] == "off" }
+        ctrl.states.switch == "on"
+        fan.calls.any { it[0] == "setLEDMode" }
+        hub.logsMatching("keeping the fan on")
+    }
+
+    def "a refused virtual off turns the control back on and leaves the fan running"() {
+        given: proxy(); humidOn()
+        when: ctrl.states.switch = "off"; ctrlEvent("off")
+        then:
+        ctrl.commandNames() == ["on"]
+        !fan.calls.any { it[0] == "off" }
+        !fan.calls.any { it[0] == "setLEDMode" }
+    }
+
+    def "a second paddle off within the window turns the fan off until dry"() {
+        given: proxy(); humidOn()
+        press(2); ctrlEvent("on"); relayEvent("on"); hub.advance(3)
+        fan.calls.clear(); ctrl.calls.clear()
+        when: press(2)
+        then:
+        fan.commandNames() == ["off"]
+        ctrl.commandNames() == ["off"]
+        st().override
+    }
+
+    def "double-tap down turns the fan off at once and leaves it off until dry"() {
+        given: proxy(); humidOn()
+        when: press(2, "doubleTapped")
+        then:
+        fan.commandNames() == ["off"]
+        ctrl.states.switch == "off"
+        st().override
+        when: humidity(70)
+        then: !fan.calls.any { it[0] == "on" }
+    }
+
+    def "paddle off is obeyed when it's dry, paddle on turns the fan on"() {
+        given: proxy(); bath.states.humidity = 41
+        when: press(1)
+        then: fan.commandNames() == ["on"]; ctrl.states.switch == "on"
+        when: fan.calls.clear(); press(2)
+        then: fan.commandNames() == ["off"]; ctrl.states.switch == "off"
+    }
+
+    def "a virtual on from Google turns the fan on"() {
+        given: proxy()
+        when: ctrl.states.switch = "on"; ctrlEvent("on")
+        then: fan.commandNames() == ["on"]
+    }
+
+    def "single-button toggle: press toggles, double-press forces off"() {
+        given: proxy("toggle")
+        when: press(1)
+        then: ctrl.states.switch == "on"; fan.states.switch == "on"
+        when: humidity(60); fan.calls.clear(); press(1)
+        then: "refused while humid"
+        !fan.calls.any { it[0] == "off" }
+        when: press(1, "doubleTapped")
+        then: fan.states.switch == "off"; st().override
+    }
+
+    def "multi-tap pushes and held events are ignored"() {
+        given: proxy()
+        when: press(4); press(3); press(2, "held")
+        then: fan.calls.isEmpty() && ctrl.calls.isEmpty()
+    }
+
+    def "a direct relay command is passed to the control switch"() {
+        given: proxy()
+        when: relayEvent("on")
+        then: ctrl.commandNames() == ["on"]
+    }
+
+    def "the app's own relay echo is ignored"() {
+        given: proxy(); humidity(60); ctrl.calls.clear()
+        when: relayEvent("on")
+        then: ctrl.calls.isEmpty()
+    }
+
+    def "a relay report right after a paddle press is left to the button handler"() {
+        given: proxy(); humidOn(); press(2); ctrl.calls.clear()
+        when: relayEvent("off", "physical")
+        then: ctrl.calls.isEmpty()
+    }
+
+    def "presses still work when the humidity readings are unavailable"() {
+        given: proxy(); ref.states.healthStatus = "offline"
+        when: press(1); press(2)
+        then: fan.commandNames() == ["on", "off"]
     }
 }

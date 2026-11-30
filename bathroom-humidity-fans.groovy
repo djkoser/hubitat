@@ -26,6 +26,14 @@
  * If a bathroom's sensor or the reference has no reading (or the reference reports offline),
  * the app neither starts nor holds that fan: it fails open, back to a plain switch.
  *
+ * Control switch (optional, per bathroom): these fans ramp up slowly after power is cut, so
+ * refusing an off by turning the fan back on still stops it for ~30 s. With a control switch,
+ * a virtual switch stands in for the fan and the wall switch runs in Zooz smart bulb mode
+ * (paddle disconnected from the load, scene events on). Paddle presses arrive as button
+ * events and every on/off goes through the app, so a refused off never touches the fan.
+ * The app keeps the fan switch (the relay) matching the control switch; the setup steps are
+ * on the app page.
+ *
  * LED blink: Zooz switches (jtp10181 drivers) have no LED-blink command (flash() cycles
  * the load), so the app alternates the LED mode On/Off and then restores the chosen
  * normal mode. For a ZEN30, pick the ZEN30 itself as the LED device and "Relay".
@@ -73,12 +81,22 @@ def mainPage() {
 			section(settings["bathName_${i}"] ?: "Bathroom ${i}") {
 				input "bathName_${i}", "text", title: "Name", required: true, submitOnChange: true
 				input "fan_${i}", "capability.switch", title: "Exhaust fan", required: true
+				input "control_${i}", "capability.switch", title: "Control switch (virtual)" + small("Optional, recommended: a virtual switch that stands in for the fan, so a refused off never stops it. See \"Instant on/off\" below; leave blank to run the fan switch directly."), required: false, submitOnChange: true
+				if (settings["control_${i}"]) {
+					input "paddleType_${i}", "enum", title: "Fan switch buttons", options: [["updown": "Up/down paddle (ZEN71/72/76/77)"], ["toggle": "Single button (ZEN30 relay)"]], defaultValue: "updown", required: true
+					String w = proxyWarning(i)
+					if (w) paragraph "<span style='color:#b00'>${w}</span>"
+				}
 				input "bathSensor_${i}", "capability.relativeHumidityMeasurement", title: "Humidity sensor", required: true
 				input "ledDevice_${i}", "capability.switch", title: "LED device" + small("The switch whose LED blinks when an off is refused; blank = the fan switch."), required: false
 				input "ledChannel_${i}", "enum", title: "LED channel" + small("ZEN30: Relay for the fan. Blank for single switches."), options: ["", "Relay", "Dimmer"], defaultValue: "", required: false
 				input "ledNormalMode_${i}", "enum", title: "LED mode after blinking", options: ["Default", "Reverse", "Off", "On"], defaultValue: "Default"
 				if (app.id && settings["fan_${i}"] && settings["bathSensor_${i}"]) paragraph statusText(i)
 			}
+		}
+		boolean allProxied = (1..count()).every { settings["control_${it}"] }
+		section("Instant on/off: a control switch per bathroom", hideable: true, hidden: allProxied) {
+			paragraph setupText()
 		}
 		section("Settings (all bathrooms)") {
 			PARAMS.each { n, d -> input n, "number", title: d[1] + small(d[2]), defaultValue: d[0], required: false }
@@ -102,7 +120,12 @@ def initialize() {
 	subscribe(refSensor, "humidity", "refHandler")
 	bathrooms().each { int i ->
 		subscribe(bathSensor(i), "humidity", "humidityHandler")
-		subscribe(fan(i), "switch", "fanHandler")
+		subscribe(control(i), "switch", "fanHandler")
+		if (proxied(i)) {
+			subscribe(fan(i), "switch", "relayHandler")
+			subscribe(fan(i), "pushed", "buttonHandler")
+			subscribe(fan(i), "doubleTapped", "buttonHandler")
+		}
 		evaluate(i)
 	}
 	scheduleDeadlineCheck()
@@ -114,13 +137,15 @@ def logsOff() { app.updateSetting("logEnable", [value: "false", type: "bool"]) }
 
 private int count() { Math.max(1, Math.min(MAX_BATHROOMS, ((settings.bathroomCount ?: 1) as Integer))) }
 private List<Integer> bathrooms() { (1..count()).findAll { fan(it) && bathSensor(it) } }
-private fan(int i)        { settings["fan_${i}"] }
+private fan(int i)        { settings["fan_${i}"] }            // the wall switch that powers the fan
+private control(int i)    { settings["control_${i}"] ?: fan(i) } // what people and the app switch
+private boolean proxied(int i) { settings["control_${i}"] && settings["control_${i}"].id?.toString() != fan(i)?.id?.toString() }
 private bathSensor(int i) { settings["bathSensor_${i}"] }
 private String name(int i) { settings["bathName_${i}"] ?: "Bathroom ${i}" }
 
 private Integer bathroomFor(evt, String role) {
 	bathrooms().find { int i ->
-		def d = role == "fan" ? fan(i) : bathSensor(i)
+		def d = role == "fan" ? fan(i) : role == "control" ? control(i) : bathSensor(i)
 		d?.id?.toString() == evt.deviceId?.toString()
 	}
 }
@@ -134,6 +159,8 @@ private Integer bathroomFor(evt, String role) {
 //   rh         – recent bathroom readings [[time, %RH], ...] for the rate-of-rise trigger
 //   expect     – [value, until]: the switch event our own on()/off() will produce, ignored
 //                so the app doesn't react to itself (an opposite event is still handled)
+//   relayExpect – the same for the fan switch, when a control switch stands in for it
+//   buttonAt   – last paddle press (control switch only)
 //   blinkStep / blinkTotal – LED blink progress
 private Map st(int i) { (state["b${i}".toString()] ?: [:]) as Map }
 private void save(int i, Map s) { state["b${i}".toString()] = s }
@@ -197,7 +224,7 @@ def evaluate(int i) {
 	Map s = st(i)
 	recordHumidity(i, s)
 	def d = delta(i)
-	def fanDev = fan(i)
+	def fanDev = control(i)
 	if (logEnable) log.debug "${name(i)}: delta=${d} holding=${s.holding} override=${s.override} expired=${s.expired}"
 	if (d == null) {
 		// No usable reading: stop managing the fan (fail open)
@@ -229,32 +256,93 @@ def evaluate(int i) {
 	save(i, s)
 }
 
+// Switch events from the control switch (the fan switch itself when there's no control switch)
 def fanHandler(evt) {
-	def i = bathroomFor(evt, "fan")
+	def i = bathroomFor(evt, "control")
 	if (!i) return
 	Map s = st(i)
 	def ex = s.expect
 	if (ex && evt.value == ex.value && now() < (ex.until as Long)) { s.remove("expect"); save(i, s); return }
-	if (evt.value != "off") return
+	if (evt.value == "on") {
+		if (proxied(i)) relay(i, s, "on")
+	} else {
+		offRequest(i, s, evt.type == "physical" && !proxied(i))
+	}
+	save(i, s)
+}
+
+// Someone asked for the fan to be off: allow it, or refuse it while humid
+private void offRequest(int i, Map s, boolean physical) {
 	if (!humid(i) || s.override || s.expired) {
 		s.holding = false
-		save(i, s)
+		if (proxied(i)) setFan(i, s, "off")
 		return
 	}
-	boolean physical = evt.type == "physical"
 	def window = (param("bathFanOverrideSeconds") * 1000) as Long
 	if (s.refusedAt && now() - (s.refusedAt as Long) <= window) {
-		log.info "${name(i)}: second off within ${param('bathFanOverrideSeconds')}s; fan off until the humidity clears"
-		s.override = true; s.holding = false; s.refusedAt = null; s.holdUntil = null
-		save(i, s)
+		forceOff(i, s, "second off within ${param('bathFanOverrideSeconds')}s")
 		return
 	}
 	log.info "${name(i)}: off ${physical ? 'pressed' : 'requested'} but still ${delta(i).setScale(1, BigDecimal.ROUND_HALF_UP)}% above reference; keeping the fan on"
 	s.refusedAt = now()
 	if (!s.holding) startHolding(s)
-	fanOn(i, s)
-	save(i, s)
+	setFan(i, s, "on")
 	if (physical) blinkLed(i)
+}
+
+// Off now; if it's humid, leave the fan alone until it's dry
+private void forceOff(int i, Map s, String why) {
+	if (humid(i)) {
+		log.info "${name(i)}: ${why}; fan off until the humidity clears"
+		s.override = true
+	}
+	s.holding = false; s.refusedAt = null; s.holdUntil = null
+	if (proxied(i)) setFan(i, s, "off")
+}
+
+// Paddle presses on a fan switch in smart bulb mode (control switch only)
+def buttonHandler(evt) {
+	def i = bathroomFor(evt, "fan")
+	if (!i || !proxied(i) || !(evt.name in ["pushed", "doubleTapped"])) return
+	Map s = st(i)
+	int b = (num(evt.value) ?: 0) as Integer
+	boolean dbl = evt.name == "doubleTapped"
+	boolean isOn = control(i).currentValue("switch") == "on"
+	String act = null
+	if (settings["paddleType_${i}"] == "toggle") {
+		if (b == 1) act = dbl ? (isOn ? "force" : "on") : (isOn ? "off" : "on")
+	} else {
+		if (b == 1) act = "on"
+		else if (b == 2) act = dbl ? "force" : "off"
+	}
+	if (logEnable) log.debug "${name(i)}: button ${b} ${evt.name} -> ${act ?: 'ignored'}"
+	if (!act) return
+	s.buttonAt = now()
+	if (act == "on") {
+		if (!isOn) log.info "${name(i)}: on pressed"
+		setFan(i, s, "on")
+	} else if (act == "force") {
+		forceOff(i, s, "double-tapped off")
+	} else {
+		offRequest(i, s, true)
+	}
+	save(i, s)
+}
+
+// Fan switch (relay) events when a control switch stands in for it: our own commands are
+// ignored; anything else switched the fan directly, so pass it to the control switch
+def relayHandler(evt) {
+	def i = bathroomFor(evt, "fan")
+	if (!i || !proxied(i)) return
+	Map s = st(i)
+	def ex = s.relayExpect
+	if (ex && evt.value == ex.value && now() < (ex.until as Long)) { s.remove("relayExpect"); save(i, s); return }
+	// A paddle press can also report on/off if the switch isn't set to stay quiet; the button event handles it
+	if (s.buttonAt && now() - (s.buttonAt as Long) < 3000) return
+	if (evt.value != control(i).currentValue("switch")) {
+		log.info "${name(i)}: ${fan(i).displayName} switched ${evt.value} directly; passing it to ${control(i).displayName}"
+		evt.value == "on" ? control(i).on() : control(i).off()
+	}
 }
 
 // ── Time limit ───────────────────────────────────────────────────────────────
@@ -288,8 +376,23 @@ def checkTimeLimits() {
 	scheduleDeadlineCheck()
 }
 
-private void fanOn(int i, Map s)  { s.expect = [value: "on",  until: now() + 5000]; fan(i).on() }
-private void fanOff(int i, Map s) { s.expect = [value: "off", until: now() + 5000]; fan(i).off() }
+private void fanOn(int i, Map s)  { setFan(i, s, "on") }
+private void fanOff(int i, Map s) { setFan(i, s, "off") }
+
+// Switch the control switch and, behind it, the fan switch
+private void setFan(int i, Map s, String v) {
+	def c = control(i)
+	if (c.currentValue("switch") != v || !proxied(i)) {
+		s.expect = [value: v, until: now() + 5000]
+		v == "on" ? c.on() : c.off()
+	}
+	if (proxied(i)) relay(i, s, v)
+}
+
+private void relay(int i, Map s, String v) {
+	s.relayExpect = [value: v, until: now() + 5000]
+	v == "on" ? fan(i).on() : fan(i).off()
+}
 
 // ── LED blink ────────────────────────────────────────────────────────────────
 
@@ -330,6 +433,30 @@ private String statusText(int i) {
 	"<b>Now:</b> ${num(bathSensor(i)?.currentValue('humidity')) ?: '—'}% vs reference ${refHumidity(i) ?: '—'}% at this room's temperature " +
 	"(${num(refSensor?.currentValue('humidity')) ?: '—'}% raw)  <b>Delta:</b> ${fmt1(d)}  " +
 	"<b>Rise (${param('bathFanRiseMinutes')} min):</b> ${fmt1(r)}<br><b>State:</b> ${stateText(i, s)}"
+}
+
+private String proxyWarning(int i) {
+	def c = settings["control_${i}"], f = fan(i)
+	if (!f) return null
+	if (c.id?.toString() == f.id?.toString()) return "The control switch must be a separate virtual switch, not the fan switch."
+	if (!f.hasAttribute("pushed")) return "${f.displayName} doesn't report button presses, so the paddle can't reach the app. Use a driver with scene events (ZEN30: the relay child, Generic Component Central Scene Switch)."
+	return null
+}
+
+private String setupText() {
+	"These fans ramp up slowly once their power is cut, so an off the app refuses still stops the fan for about 30 seconds before it comes back. " +
+	"A control switch fixes that: a virtual switch stands in for the fan, the wall switch's paddle is disconnected from the fan (Zooz \"smart bulb mode\"), " +
+	"and every press comes to the app as a button press. The app decides, and a refused off never touches the fan.<br><br>" +
+	"<b>Setup, per bathroom</b><ol>" +
+	"<li>Devices → Add Device → Virtual → <i>Virtual Switch</i>, named e.g. \"Master Shower Fan Control\". Pick it as that bathroom's <b>Control switch</b> above and choose the button type.</li>" +
+	"<li>On the fan switch's device page, set these and click <b>Save Preferences</b>:<ul>" +
+	"<li><b>ZEN71/72/76/77:</b> Scene Control Events = <i>Enabled</i>; Smart Bulb Mode - Load Control = <i>Disable Paddle Control</i>; Smart Bulb - On/Off when Paddle Disabled = <i>Doesn't Report Status or Change LED</i>.</li>" +
+	"<li><b>ZEN30</b> (fan on the relay; set these on the ZEN30 parent device): Relay Scene Control Events = <i>Enabled</i>; Relay Smart Bulb - Load Control = <i>Disable Paddle Control</i>; Relay Smart Bulb - When Paddle Disabled = <i>Doesn't Report Status or Change LED</i>. Pick the relay child as the Exhaust fan.</li>" +
+	"</ul>Don't choose <i>Disable Paddle and Z-Wave Control</i>: the app runs the fan over Z-Wave.</li>" +
+	"<li>Point Google Home, dashboards and rules (e.g. the Bedtime scene) at the control switch instead of the fan switch. Anything that still switches the fan directly gets the old behavior.</li>" +
+	"</ol><b>Buttons</b>: up = on; down = off, refused while humid (the LED blinks); double-tap down, or a second down within the override window, = off until it's dry. " +
+	"Single button (ZEN30 relay): press = on/off; double-press = off until it's dry. Presses still work when the humidity readings are unavailable.<br><br>" +
+	"<b>Note:</b> with the paddle disabled, the wall switch only works while the hub is running this app. If you remove the app or clear a control switch, set Load Control back to <i>Enable Paddle and Z-Wave</i>."
 }
 
 private String stateText(int i, Map s) {

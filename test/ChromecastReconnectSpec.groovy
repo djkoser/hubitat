@@ -9,7 +9,7 @@ class ChromecastReconnectSpec extends Specification {
 
 	def setup() {
 		hub = new AppHarness("chromecast-reconnect.groovy",
-			[speakers: [entry, kitchen], reconnectDelaySeconds: 60, retryMinutes: 15, logEnable: false])
+			[speakers: [entry, kitchen], reconnectDelaySeconds: 60, retryMinutes: 15, logEnable: false, wakeVolume: null, dailyVolumeTime: null])
 		hub.state.clear()
 	}
 
@@ -64,5 +64,53 @@ class ChromecastReconnectSpec extends Specification {
 		entry.commandNames() == ["initialize"]
 		kitchen.commandNames() == ["initialize"]
 		hub.scheduled.count { it.method == "reconnectOffline" } == 1
+	}
+
+	def "a reconnected speaker is set to 25% when it comes back online"() {
+		given: entry.states.networkStatus = "offline"; entry.states.volume = 12
+		hub.script.reconnectOffline(); entry.calls.clear()
+		when: status(entry, "online")
+		then:
+		entry.calls == [["setVolume", 25]]
+		hub.logsMatching("volume 12% -> 25%")
+	}
+
+	def "a speaker that reconnects on its own keeps its volume"() {
+		given: entry.states.volume = 12
+		when: status(entry, "online")
+		then: entry.calls.isEmpty()
+	}
+
+	def "a playing speaker keeps its volume"() {
+		given: entry.states.networkStatus = "offline"; entry.states.volume = 40; entry.states.transportStatus = "playing"
+		hub.script.reconnectOffline(); entry.calls.clear()
+		when: status(entry, "online")
+		then: entry.calls.isEmpty()
+	}
+
+	def "the volume setting is used, and 0 turns it off"() {
+		given: entry.states.networkStatus = "offline"; entry.states.volume = 12
+		hub.settings.wakeVolume = v
+		hub.script.reconnectOffline(); entry.calls.clear()
+		when: status(entry, "online")
+		then: entry.calls == expected
+		where:
+		v  | expected
+		40 | [["setVolume", 40]]
+		0  | []
+	}
+
+	def "set now / daily reset sets every online speaker"() {
+		given: entry.states.volume = 12; kitchen.states.volume = 25
+		when: hub.script.appButtonHandler("setVolumeNow")
+		then:
+		entry.calls == [["setVolume", 25]]
+		kitchen.calls.isEmpty()
+	}
+
+	def "a daily time schedules the reset"() {
+		given: hub.settings.dailyVolumeTime = "2026-11-30T07:00:00.000-0600"
+		when: hub.script.updated()
+		then: hub.isScheduled("resetVolumes")
 	}
 }
