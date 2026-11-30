@@ -117,6 +117,34 @@ class BathroomHumidityFansSpec extends Specification {
         fan.commandNames() == ["off"]
     }
 
+    def "a fan turned on by hand is turned off after the time limit"() {
+        given: bath.states.humidity = 41; fan.states.switch = "on"; fanEvent("on")
+        expect: st().manualUntil != null; hub.isScheduled("checkTimeLimits")
+        when: hub.advance(3599); hub.script.checkTimeLimits()
+        then: fan.calls.isEmpty()
+        when: hub.advance(2); hub.script.checkTimeLimits()
+        then:
+        fan.commandNames() == ["off"]
+        st().manualUntil == null
+        !st().expired
+    }
+
+    def "a manual run that ends while humid is not restarted until dry"() {
+        given: fan.states.switch = "on"; fanEvent("on"); humidity(60); fan.calls.clear()
+        when: hub.advance(3601); hub.script.checkTimeLimits(); echoOwnCommand(); humidity(65)
+        then:
+        fan.commandNames() == ["off"]
+        st().expired
+    }
+
+    def "turning a manual run off cancels its time limit"() {
+        given: bath.states.humidity = 41; fan.states.switch = "on"; fanEvent("on")
+        when: fan.states.switch = "off"; fanEvent("off")
+        then: st().manualUntil == null
+        when: fan.calls.clear(); hub.advance(3601); hub.script.checkTimeLimits()
+        then: fan.calls.isEmpty()
+    }
+
     def "fails open when the reference is offline"() {
         given: ref.states.healthStatus = "offline"
         when: humidity(80)
@@ -340,6 +368,15 @@ class BathroomHumidityFansSpec extends Specification {
         then: fan.commandNames() == ["on"]; ctrl.states.switch == "on"
         when: fan.calls.clear(); press(2)
         then: fan.commandNames() == ["off"]; ctrl.states.switch == "off"
+    }
+
+    def "a paddle-on run is turned off after the time limit, fan and control switch both"() {
+        given: proxy(); bath.states.humidity = 41
+        when: press(1); fan.calls.clear(); ctrl.calls.clear()
+        hub.advance(3601); hub.script.checkTimeLimits()
+        then:
+        ctrl.commandNames() == ["off"]
+        fan.commandNames() == ["off"]
     }
 
     def "a virtual on from Google turns the fan on"() {

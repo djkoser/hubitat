@@ -21,7 +21,8 @@
  *                held on is switched off. A fan you turned on yourself and never tried to
  *                turn off is left alone.
  *   - Time limit: the app stops holding/auto-running a fan after bathFanMaxMinutes,
- *                and turns it off if it was holding it.
+ *                and turns it off if it was holding it. A fan turned on by hand (paddle,
+ *                Google, a rule) is also turned off after bathFanMaxMinutes.
  *
  * If a bathroom's sensor or the reference has no reading (or the reference reports offline),
  * the app neither starts nor holds that fan: it fails open, back to a plain switch.
@@ -64,7 +65,7 @@ preferences { page(name: "mainPage") }
 	bathFanStopDelta:       [3,  "Stop delta (%RH)", "The fan may turn off once the bathroom is back within this much of the reference."],
 	bathFanRiseDelta:       [5,  "Fast-rise trigger (%RH)", "Turn the fan on early when the bathroom rises this much within the rise window (0 = off)."],
 	bathFanRiseMinutes:     [5,  "Rise window (minutes)", "The period over which the fast rise is measured."],
-	bathFanMaxMinutes:      [60, "Time limit (minutes)", "After this long the app stops holding or auto-running a fan, and turns it off if it was holding it."],
+	bathFanMaxMinutes:      [60, "Time limit (minutes)", "After this long the app turns the fan off: one it started or held on, and one turned on by hand (paddle, Google, a rule)."],
 	bathFanOverrideSeconds: [10, "Override window (seconds)", "A second off within this long of a refused one forces the fan off until it's dry."],
 	bathFanLedBlinks:       [3,  "LED blinks", "How many times the switch LED blinks when an off is refused."],
 ]
@@ -153,6 +154,7 @@ private Integer bathroomFor(evt, String role) {
 // Per-bathroom state, in state."b<n>":
 //   holding    – app owns the fan (auto-started it or refused an off); turns it off when dry
 //   holdSince  – when holding began; holdUntil – its time-limit deadline
+//   manualUntil – time-limit deadline for a fan turned on by hand (not held by the app)
 //   override   – user forced it off; leave the fan alone until dry
 //   expired    – time limit reached; leave the fan alone until dry
 //   refusedAt  – last refused off (for the double-press override)
@@ -265,7 +267,9 @@ def fanHandler(evt) {
 	if (ex && evt.value == ex.value && now() < (ex.until as Long)) { s.remove("expect"); save(i, s); return }
 	if (evt.value == "on") {
 		if (proxied(i)) relay(i, s, "on")
+		startManual(i, s)
 	} else {
+		s.manualUntil = null
 		offRequest(i, s, evt.type == "physical" && !proxied(i))
 	}
 	save(i, s)
@@ -321,6 +325,7 @@ def buttonHandler(evt) {
 	if (act == "on") {
 		if (!isOn) log.info "${name(i)}: on pressed"
 		setFan(i, s, "on")
+		if (!isOn) startManual(i, s)
 	} else if (act == "force") {
 		forceOff(i, s, "double-tapped off")
 	} else {
@@ -348,6 +353,7 @@ def relayHandler(evt) {
 // ── Time limit ───────────────────────────────────────────────────────────────
 
 private void startHolding(Map s) {
+	s.manualUntil = null
 	s.holding = true
 	s.holdSince = now()
 	s.holdUntil = now() + ((param("bathFanMaxMinutes") * 60000) as Long)
@@ -356,7 +362,7 @@ private void startHolding(Map s) {
 
 // One schedule for every bathroom's deadline: runs at the earliest pending one
 private void scheduleDeadlineCheck(Long extra = null) {
-	def due = bathrooms().collect { st(it).holdUntil }.findAll { it != null }.collect { it as Long }
+	def due = bathrooms().collectMany { Map b = st(it); [b.holdUntil, b.manualUntil] }.findAll { it != null }.collect { it as Long }
 	if (extra != null) due << extra
 	if (!due) return
 	long secs = Math.max(1L, (long) Math.ceil((due.min() - now()) / 1000d))
@@ -371,9 +377,24 @@ def checkTimeLimits() {
 			s.holding = false; s.expired = true; s.holdUntil = null
 			fanOff(i, s)
 			save(i, s)
+		} else if (s.manualUntil != null && now() >= (s.manualUntil as Long)) {
+			s.manualUntil = null
+			if (!s.holding && control(i).currentValue("switch") == "on") {
+				log.info "${name(i)}: turned on by hand ${param('bathFanMaxMinutes')} minutes ago; fan off"
+				if (humid(i)) s.expired = true   // don't restart it until it's dry
+				fanOff(i, s)
+			}
+			save(i, s)
 		}
 	}
 	scheduleDeadlineCheck()
+}
+
+// A fan turned on by hand (not by the app holding it) gets the same time limit
+private void startManual(int i, Map s) {
+	if (s.holding) return
+	s.manualUntil = now() + ((param("bathFanMaxMinutes") * 60000) as Long)
+	scheduleDeadlineCheck(s.manualUntil as Long)
 }
 
 private void fanOn(int i, Map s)  { setFan(i, s, "on") }
@@ -382,6 +403,7 @@ private void fanOff(int i, Map s) { setFan(i, s, "off") }
 // Switch the control switch and, behind it, the fan switch
 private void setFan(int i, Map s, String v) {
 	def c = control(i)
+	if (v == "off") s.manualUntil = null
 	if (c.currentValue("switch") != v || !proxied(i)) {
 		s.expect = [value: v, until: now() + 5000]
 		v == "on" ? c.on() : c.off()
@@ -463,6 +485,7 @@ private String stateText(int i, Map s) {
 	if (s.override) return "forced off by double press; waiting for humidity to clear"
 	if (s.expired)  return "time limit reached; waiting for humidity to clear"
 	if (s.holding)  return "holding the fan on since ${new Date(s.holdSince as Long).format('h:mm a', location.timeZone)}"
+	if (s.manualUntil) return "turned on by hand; off at ${new Date(s.manualUntil as Long).format('h:mm a', location.timeZone)}"
 	return humid(i) ? "humid, fan not held (not turned off yet)" : "idle"
 }
 
