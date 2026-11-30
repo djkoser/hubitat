@@ -18,9 +18,9 @@ class ScenesSpec extends Specification {
     def setup() {
         Map s = [logEnable: false, pool: [kitchen, tv, cabinet, headboard, guestLamp, nightLight], sceneCount: 2,
                  name_1: "Sleep", trigger_1: sleepSwitch, offAll_1: true, keepRooms_1: ["Master Bedroom"], keepDevs_1: null,
-                 offDevs_1: null, onDevs_1: null, dimDevs_1: null, locks_1: null, spotlights_1: [camera],
+                 offDevs_1: null, onDevs_1: null, dimDevs_1: null, locks_1: null, garageClose_1: null, spotlights_1: [camera],
                  name_2: "Relax", trigger_2: relaxSwitch, offAll_2: false, keepRooms_2: null, keepDevs_2: null,
-                 offDevs_2: ["1"], onDevs_2: ["2"], dimDevs_2: ["3"], level_2_3: 40, locks_2: null, spotlights_2: null]
+                 offDevs_2: ["1"], onDevs_2: ["2"], dimDevs_2: ["3"], level_2_3: 40, locks_2: null, garageClose_2: null, spotlights_2: null]
         hub = new AppHarness("scenes.groovy", s)
         hub.rooms = [[id: 1L, name: "Master Bedroom", deviceIds: [4L]], [id: 2L, name: "Guest Bedroom", deviceIds: [5L]],
                      [id: 3L, name: "Kitchen", deviceIds: [1L, 3L]]]
@@ -81,6 +81,18 @@ class ScenesSpec extends Specification {
         given: hub.settings.locks_2 = [lock]
         when: press(relaxSwitch)
         then: lock.commandNames() == ["lock"]
+    }
+
+    def "closes open garage doors and leaves closed ones alone"() {
+        given:
+        FakeDevice openDoor = new FakeDevice(id: 80, displayName: "Front Garage Door", states: [door: "open"])
+        FakeDevice shutDoor = new FakeDevice(id: 81, displayName: "Rear Garage Door", states: [door: "closed"])
+        hub.settings.garageClose_2 = [openDoor, shutDoor]
+        when: press(relaxSwitch)
+        then:
+        openDoor.commandNames() == ["close"]
+        shutDoor.calls.isEmpty()
+        hub.script.preview(2).contains("Closes garage doors:</b> Front Garage Door, Rear Garage Door")
     }
 
     def "a switch that isn't a scene trigger does nothing"() {

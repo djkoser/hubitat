@@ -7,6 +7,7 @@ class SafetyMonitorSpec extends Specification {
     FakeDevice front = new FakeDevice(id: 287, displayName: "Front Door Lock", states: [lock: "locked"])
     FakeDevice garage = new FakeDevice(id: 284, displayName: "Garage Lock", states: [lock: "locked"])
     FakeDevice frontDoor = new FakeDevice(id: 215, displayName: "Front Door", states: [contact: "closed"])
+    FakeDevice overhead = new FakeDevice(id: 371, displayName: "Front Garage Door", states: [door: "closed", contact: "closed"])
     FakeDevice leak = new FakeDevice(id: 108, displayName: "Northwest Water Sensor", states: [water: "dry"])
     FakeDevice valve = new FakeDevice(id: 500, displayName: "Main Water Valve", states: [valve: "open"])
     FakeDevice david = new FakeDevice(id: 159, displayName: "David's SMS")
@@ -16,7 +17,7 @@ class SafetyMonitorSpec extends Specification {
     AppHarness hub
 
     Map baseSettings() {
-        [locks: [front, garage], doors: [frontDoor], cancelSwitch: cancel, sirenSwitch: null,
+        [locks: [front, garage], doors: [frontDoor], garageDoors: [overhead], cancelSwitch: cancel, sirenSwitch: null,
          smokeDetectors: null, coDetectors: null, leakSensors: [leak], waterValve: valve,
          notifiers: [david], speakers: [speaker], camerasEnabled: true, cameras: [cam],
          alertDetections: ["person", "vehicle"], logEnable: false]
@@ -44,6 +45,53 @@ class SafetyMonitorSpec extends Specification {
         given: garage.states.lock = "unlocked"
         when: hub.script.armIfAllLocked()
         then: !hub.state.armed
+    }
+
+    def "an open door blocks arming until it closes"() {
+        given: frontDoor.states.contact = "open"
+        when: hub.script.lockHandler(hub.event(front, "lock", "locked"))
+        then: !hub.isScheduled("armIfAllLocked")
+        when: hub.script.armIfAllLocked()
+        then: !hub.state.armed
+        when: hub.script.closedHandler(hub.event(frontDoor, "contact", "closed"))
+        then: hub.isScheduled("armIfAllLocked")
+        when: hub.script.armIfAllLocked()
+        then: hub.state.armed
+    }
+
+    def "an open garage door blocks arming until it closes"() {
+        given: overhead.states.door = "open"
+        when: hub.script.lockHandler(hub.event(front, "lock", "locked")); hub.script.armIfAllLocked()
+        then:
+        !hub.isScheduled("armIfAllLocked")
+        !hub.state.armed
+        when: hub.script.garageDoorHandler(hub.event(overhead, "door", "closed"))
+        then: hub.isScheduled("armIfAllLocked")
+    }
+
+    def "a door or garage door opening during the arm delay cancels it"() {
+        given: hub.script.lockHandler(hub.event(front, "lock", "locked"))
+        expect: hub.isScheduled("armIfAllLocked")
+        when: hub.script.garageDoorHandler(hub.event(overhead, "door", "opening"))
+        then: !hub.isScheduled("armIfAllLocked")
+        when: hub.script.garageDoorHandler(hub.event(overhead, "door", "closed")); hub.script.doorOpenHandler(hub.event(frontDoor, "contact", "open"))
+        then: !hub.isScheduled("armIfAllLocked")
+    }
+
+    def "a garage door opening while armed neither alerts nor disarms"() {
+        given: hub.script.armIfAllLocked(); speaker.calls.clear()
+        when: hub.script.garageDoorHandler(hub.event(overhead, "door", "open"))
+        then:
+        hub.state.armed
+        !hub.state.alertActive
+        texts().isEmpty()
+        spoken().isEmpty()
+    }
+
+    def "the nightly reminder names open garage doors"() {
+        given: overhead.states.door = "open"
+        when: hub.script.armReminder()
+        then: spoken() == ["Intrusion monitoring is not armed. open: Front Garage Door."]
     }
 
     def "any unlock disarms and names the lock"() {

@@ -4,8 +4,11 @@
  * Replaces HSM with three always-running parts:
  *
  * Intrusion monitoring
- *   - Arms when every selected lock has reported locked for safetyArmDelayMinutes.
+ *   - Arms when every selected lock is locked AND every door and garage door is closed, and
+ *     all of that has held for safetyArmDelayMinutes. An open door or garage door blocks arming.
  *   - Disarms when any lock reports unlocked (doors can't open without unlocking).
+ *   - A garage door opening while armed neither alerts nor disarms (arriving home opens it first);
+ *     the house doors behind it are still locked and alarmed.
  *   - While armed, any door opening alerts: text + announcement + camera spotlights + sirens.
  *   - While armed, a camera detection (person / vehicle by default) is texted, at most once
  *     per camera per safetyCameraCooldownMinutes.
@@ -70,7 +73,8 @@ def mainPage() {
 	dynamicPage(name: "mainPage", title: "", install: true, uninstall: true) {
 		section("Intrusion") {
 			input "locks", "capability.lock", title: "Locks (all locked = arm; any unlocked = disarm)", multiple: true, required: true
-			input "doors", "capability.contactSensor", title: "Door sensors (alert when opened while armed)", multiple: true, required: true
+			input "doors", "capability.contactSensor", title: "Door sensors (must be closed to arm; alert when opened while armed)", multiple: true, required: true
+			input "garageDoors", "capability.garageDoorControl", title: "Garage doors (must be closed to arm)", multiple: true, required: false
 			input "cancelSwitch", "capability.switch", title: "Cancel alerts switch", required: false
 		}
 		section("Environmental") {
@@ -94,7 +98,7 @@ def mainPage() {
 			section("Status") {
 				paragraph "<b>Intrusion:</b> ${state.armed ? 'ARMED' : 'disarmed'}${state.alertActive ? ' — <span style=\"color:#c00\">ALERT ACTIVE</span>' : ''}<br>" +
 						  "<b>Unlocked:</b> ${unlockedNames() ?: 'none'}<br>" +
-						  "<b>Open doors:</b> ${openDoorNames() ?: 'none'}<br>" +
+						  "<b>Open doors:</b> ${openNames() ?: 'none'}<br>" +
 						  "<b>Repeating alerts:</b> ${(state.activeAlerts ?: [:]).values().join(' ') ?: 'none'}<br>" +
 						  "<b>Unhealthy devices:</b> ${(state.unhealthy ?: [:]).values().join(', ') ?: 'none'}<br>" +
 						  "<b>Camera texts while armed:</b> ${cameras ? (detectionTypes().join(', ') ?: 'none') : 'no cameras selected'}"
@@ -129,6 +133,8 @@ def initialize() {
 
 	subscribe(locks, "lock", "lockHandler")
 	subscribe(doors, "contact.open", "doorOpenHandler")
+	subscribe(doors, "contact.closed", "closedHandler")
+	if (garageDoors) subscribe(garageDoors, "door", "garageDoorHandler")
 	if (cancelSwitch) subscribe(cancelSwitch, "switch.on", "cancelHandler")
 	if (sirenSwitch) subscribe(sirenSwitch, "switch", "sirenSwitchHandler")
 	if (cameras) detectionTypes().each { subscribe(cameras, it, "cameraDetectionHandler") }
@@ -142,10 +148,10 @@ def initialize() {
 
 	ensureStatusDevice()
 
-	// Sync arming with the locks' current state without announcing a change.
+	// Sync arming with the locks' and doors' current state without announcing a change.
 	state.armed = state.armed ?: false
 	if (anyUnlocked()) setArmed(false, null, true)
-	else if (!state.armed) runIn(armDelaySeconds(), "armIfAllLocked")
+	else if (!state.armed && readyToArm()) runIn(armDelaySeconds(), "armIfAllLocked")
 	publishStatus()
 }
 
@@ -155,16 +161,33 @@ def logsOff() { app.updateSetting("logEnable", [value: "false", type: "bool"]) }
 
 def lockHandler(evt) {
 	if (evt.value == "locked") {
-		if (!state.armed && !anyUnlocked()) runIn(armDelaySeconds(), "armIfAllLocked", [overwrite: true])
+		scheduleArming()
 	} else {
 		unschedule("armIfAllLocked")
 		if (state.armed) setArmed(false, evt.displayName, false)
 	}
 }
 
-def armIfAllLocked() {
-	if (!state.armed && !anyUnlocked()) setArmed(true, null, false)
+// A door or garage door closed: the house may now be ready to arm
+def closedHandler(evt) { scheduleArming() }
+
+// Garage doors only gate arming: closed may let it arm; anything else (open, opening,
+// closing, unknown) holds it off. Once armed, a garage door neither alerts nor disarms.
+def garageDoorHandler(evt) {
+	if (evt.value == "closed") scheduleArming()
+	else if (!state.armed) unschedule("armIfAllLocked")
 }
+
+private void scheduleArming() {
+	if (!state.armed && readyToArm()) runIn(armDelaySeconds(), "armIfAllLocked", [overwrite: true])
+}
+
+// (name kept: hubs have it scheduled) Arms once everything is still locked and closed
+def armIfAllLocked() {
+	if (!state.armed && readyToArm()) setArmed(true, null, false)
+}
+
+private boolean readyToArm() { !anyUnlocked() && !openNames() }
 
 private void setArmed(boolean armed, String byDevice, boolean quiet) {
 	def changed = (state.armed ?: false) != armed
@@ -181,7 +204,7 @@ private void setArmed(boolean armed, String byDevice, boolean quiet) {
 }
 
 def doorOpenHandler(evt) {
-	if (!state.armed) return
+	if (!state.armed) { unschedule("armIfAllLocked"); return }
 	def msg = "ALERT: ${evt.displayName} opened while intrusion monitoring was armed (${nowText()})."
 	log.warn msg
 	state.alertActive = true
@@ -219,7 +242,7 @@ def armReminder() {
 	if (state.armed) return
 	def parts = []
 	def u = unlockedNames(); if (u) parts << "unlocked: ${u}"
-	def o = openDoorNames(); if (o) parts << "open: ${o}"
+	def o = openNames(); if (o) parts << "open: ${o}"
 	if (parts) speak("Intrusion monitoring is not armed. ${parts.join('. ')}.")
 }
 
@@ -440,6 +463,11 @@ private void updateStatusDevice(String summary) {
 private boolean anyUnlocked() { locks.any { it.currentValue("lock") != "locked" } }
 private String unlockedNames() { locks.findAll { it.currentValue("lock") != "locked" }*.displayName.join(", ") }
 private String openDoorNames() { doors.findAll { it.currentValue("contact") == "open" }*.displayName.join(", ") }
+// Doors and garage doors that aren't closed (a garage door opening, closing or unknown counts as open)
+private String openNames() {
+	def g = (garageDoors ?: []).findAll { it.currentValue("door") != "closed" }*.displayName
+	return ([openDoorNames()].findAll { it } + g).join(", ")
+}
 private int armDelaySeconds() { Math.max(((param("safetyArmDelayMinutes") as BigDecimal) * 60) as Integer, 1) }
 // "HH:mm" (24-hour) -> [hour, minute], or null if malformed/out of range
 private List parseHhMm(String t) {

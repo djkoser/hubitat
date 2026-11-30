@@ -11,7 +11,7 @@
  *     included automatically; a light moved into a kept room is kept automatically.
  *   - Or turn off a chosen list instead.
  *   - Turn lights on, or on at a level; those are never turned off by the same scene.
- *   - Lock locks, and turn camera spotlights off.
+ *   - Lock locks, close garage doors, and turn camera spotlights off.
  *   - The page previews what each scene will turn off, so it's easy to check.
  */
 
@@ -19,7 +19,7 @@ definition(
 	name: "Scenes",
 	namespace: "djkoser",
 	author: "David Koser",
-	description: "Scenes from one pool of lights: all off except rooms/lights, on, dim, locks, camera spotlights",
+	description: "Scenes from one pool of lights: all off except rooms/lights, on, dim, locks, garage doors, camera spotlights",
 	category: "Convenience",
 	iconUrl: "", iconX2Url: "",
 	importUrl: "https://raw.githubusercontent.com/djkoser/hubitat/refs/heads/main/scenes.groovy",
@@ -64,6 +64,7 @@ def mainPage() {
 					}
 				}
 				input "locks_${i}", "capability.lock", title: "Lock these", multiple: true, required: false
+				input "garageClose_${i}", "capability.garageDoorControl", title: "Close these garage doors", multiple: true, required: false
 				input "spotlights_${i}", "capability.motionSensor", title: "Turn these camera spotlights off" + small("Cameras with a spotlight (setSpotlight command)."), multiple: true, required: false
 				if (opts) paragraph preview(i)
 				if (app.id) input "run_${i}", "button", title: "Run ${settings["name_${i}"] ?: "Scene ${i}"} now"
@@ -141,12 +142,14 @@ def runScene(int i) {
 	Map p = plan(i)
 	log.info "${sceneName(i)}: off ${p.off.size()}, on ${p.on.size() + p.dim.size()}" +
 		(settings["locks_${i}"] ? ", lock ${settings["locks_${i}"].size()}" : "") +
+		(settings["garageClose_${i}"] ? ", close ${settings["garageClose_${i}"].size()} garage doors" : "") +
 		(settings["spotlights_${i}"] ? ", spotlights off ${settings["spotlights_${i}"].size()}" : "")
 	if (logEnable) log.debug "${sceneName(i)} off: ${p.off*.displayName}"
 	p.off.each { it.off() }
 	p.on.each { it.on() }
 	p.dim.each { it[0].setLevel(it[1]) }
 	(settings["locks_${i}"] ?: []).each { it.lock() }
+	(settings["garageClose_${i}"] ?: []).each { if (it.currentValue("door") != "closed") it.close() }
 	(settings["spotlights_${i}"] ?: []).each { if (it.hasCommand("setSpotlight")) it.setSpotlight("off") }
 }
 
@@ -161,6 +164,7 @@ private String preview(int i) {
 	if (p.on)  rows << "<b>Turns on:</b> ${p.on*.displayName.join(', ')}"
 	if (p.dim) rows << "<b>Sets level:</b> ${p.dim.collect { "${it[0].displayName} ${it[1]}%" }.join(', ')}"
 	if (settings["locks_${i}"]) rows << "<b>Locks:</b> ${settings["locks_${i}"]*.displayName.join(', ')}"
+	if (settings["garageClose_${i}"]) rows << "<b>Closes garage doors:</b> ${settings["garageClose_${i}"]*.displayName.join(', ')}"
 	if (settings["spotlights_${i}"]) rows << "<b>Spotlights off:</b> ${settings["spotlights_${i}"]*.displayName.join(', ')}"
 	if (left) rows << "<b>Leaves alone (${left.size()}):</b> ${left*.displayName.join(', ')}"
 	return "<small>" + (rows ? rows.join("<br>") : "Does nothing yet.") + "</small>"
