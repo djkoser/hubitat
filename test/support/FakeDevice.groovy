@@ -22,7 +22,6 @@ class FakeDevice {
     String getLabel() { displayName }
     String getName() { displayName }
     Date getLastActivity() { lastActivity }
-    def getCurrentBattery() { states.battery }
 
     def methodMissing(String name, def args) {
         List a = args as List

@@ -1,7 +1,7 @@
 {
   "packageName": "David Koser's Hubitat Apps & Drivers",
   "author": "David Koser",
-  "version": "1.36.0",
+  "version": "1.37.0",
   "minimumHEVersion": "2.2.0",
   "documentationLink": "https://github.com/djkoser/hubitat/blob/main/README.md",
   "communityLink": "",
@@ -15,14 +15,6 @@
     "Notifications"
   ],
   "apps": [
-    {
-      "id": "57ec6224-ec08-417e-a5b3-d6ebbaec246a",
-      "name": "Enhanced Battery Monitor",
-      "namespace": "djkoser",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/heads/main/battery-monitor.groovy",
-      "required": false,
-      "oauth": false
-    },
     {
       "id": "27d10859-35d3-45ac-815c-d5ca4eec8ccf",
       "name": "ERV Auto Controller",
