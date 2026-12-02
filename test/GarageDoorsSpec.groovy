@@ -115,6 +115,15 @@ class GarageDoorsSpec extends Specification {
         then: door().states.door == "closing"
     }
 
+    def "with no tilt reading, a close doesn't press the button (it could open the door) and texts"() {
+        given: tilt.states.remove("contact"); hub.script.updated(); bot.calls.clear()
+        when: hub.script.doorCommand(dni(), "close")
+        then:
+        bot.calls.isEmpty()
+        door().states.door == "unknown"
+        texts().any { it.contains("close not sent") }
+    }
+
     def "events from other sensors are ignored"() {
         given: def other = new FakeDevice(id: 213, displayName: "Garage Door", states: [contact: "open"])
         when: hub.script.tiltHandler(hub.event(other, "contact", "open"))

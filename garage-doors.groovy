@@ -14,6 +14,8 @@
  *   - open():  closed -> press, "opening"; it becomes "open" once the tilt sensor reports open
  *              and travelSeconds have passed (tilt sensors trip early in the travel).
  *   - close(): open   -> press, "closing"; it becomes "closed" when the tilt sensor reports closed.
+ *   With no position from the tilt sensor (not paired yet, no reading), commands don't press
+ *   the button, since a press toggles the door; a text says so.
  *   If the tilt sensor hasn't confirmed the move after travelSeconds, the door shows what the
  *   sensor says and a text goes out (e.g. the door reversed on an obstruction, or the press
  *   didn't register). Commands while the door is moving are ignored: a press mid-travel stops
@@ -148,7 +150,16 @@ def doorCommand(String childDni, String cmd) {
 	Map s = st(i)
 	if (s.moving) { log.info "${dname(i)}: ${cmd} ignored, the door is already ${s.moving}"; return }
 	String want = cmd == "open" ? "open" : "closed"
-	if (tiltValue(i) == want) { log.info "${dname(i)}: already ${want}"; sync(i); return }
+	String pos = tiltValue(i)
+	if (pos == want) { log.info "${dname(i)}: already ${want}"; sync(i); return }
+	if (pos != "open" && pos != "closed") {
+		// The button toggles the door, so without a known position a "close" could open it
+		String msg = "${dname(i)}: ${cmd} not sent; its tilt sensor doesn't report a position (${pos ?: 'no reading'}), so the button press could move the door the wrong way."
+		log.warn msg
+		notifiers*.deviceNotification(msg)
+		sync(i)
+		return
+	}
 	log.info "${dname(i)}: ${cmd == 'open' ? 'opening' : 'closing'} (pressing ${settings["button_${i}"].displayName})"
 	s.moving = cmd == "open" ? "opening" : "closing"
 	s.token = now()

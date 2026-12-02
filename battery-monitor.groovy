@@ -177,8 +177,8 @@ void initializeDeviceStates() {
 	batteryDevices?.each { device ->
 		try {
 			def deviceId = device.id.toString()
-			def currentBattery = device.currentBattery ?: 0
-			def currentLevel = getBatteryLevel(currentBattery as Integer)
+			def currentBattery = batteryPercent(device.currentBattery ?: 0) ?: 0
+			def currentLevel = getBatteryLevel(currentBattery)
 			
 			if(!state.deviceStates[deviceId]) {
 				state.deviceStates[deviceId] = [
@@ -213,13 +213,19 @@ void initializeDeviceStates() {
  */
 void batteryHandler(evt) {
 	def deviceId = evt.device.id.toString()
-	def newBattery = evt.value as Integer
-	def newLevel = getBatteryLevel(newBattery)
+	Integer newBattery = batteryPercent(evt.value)
+	if(newBattery == null) {
+		log.warn "Battery Monitor: ${evt.device.displayName} reported an unreadable battery value '${evt.value}'"
+		return
+	}
 	
 	// Get previous state BEFORE updating it
+	if(state.deviceStates == null) state.deviceStates = [:]
+	if(state.lastNotifications == null) state.lastNotifications = [:]
 	def previousState = state.deviceStates[deviceId]
 	def previousLevel = previousState?.lastLevel ?: "unknown"
-	def previousBattery = previousState?.lastBattery ?: 0
+	def previousBattery = (previousState?.lastBattery ?: 0) as Integer
+	def newLevel = levelWithHysteresis(previousLevel, newBattery)
 	
 	// Check for threshold crossing BEFORE updating state
 	if(previousLevel != "unknown" && previousLevel != newLevel) {
@@ -286,6 +292,24 @@ Map getThresholdConfiguration() {
 	]
 }
 
+// Battery values arrive as text and some drivers send decimals ("87.5"); null if unreadable
+Integer batteryPercent(value) {
+	try { return new BigDecimal(value.toString().trim()).setScale(0, BigDecimal.ROUND_HALF_UP).intValue() } catch (e) { return null }
+}
+
+// Points a battery must rise past a level's top before it counts as the next level up.
+// Readings jitter by a point or two, and without this a battery sitting on a boundary
+// (50%/51%) re-sent the "dropped to medium" report every time it dipped.
+@groovy.transform.Field static final int LEVEL_HYSTERESIS = 3
+
+String levelWithHysteresis(String previousLevel, Integer batteryPercent) {
+	String raw = getBatteryLevel(batteryPercent)
+	if(previousLevel == "unknown" || getBatteryLevelValue(raw) <= getBatteryLevelValue(previousLevel)) return raw
+	def config = getThresholdConfiguration()
+	Integer top = [critical: config.criticalVal, low: config.lowVal, medium: config.mediumVal, high: config.highVal][previousLevel] as Integer
+	return (top != null && batteryPercent <= top + LEVEL_HYSTERESIS) ? previousLevel : raw
+}
+
 String getBatteryLevel(Integer batteryPercent) {
 	def config = getThresholdConfiguration()
 	
@@ -347,7 +371,7 @@ void resetNotificationFlagsBelowCurrent(String deviceId, String deviceName, Stri
 	// Reset notifications for all levels below the current level
 	// Include "high" and "very_high" levels to allow re-notification after battery replacement
 	["critical": 1, "low": 2, "medium": 3, "high": 4, "very_high": 5].each { level, value ->
-		def key = "${deviceId}_${level}"
+		def key = "${deviceId}_${level}".toString()
 		if(newLevelValue > value && state.lastNotifications.containsKey(key)) {
 			state.lastNotifications.remove(key)
 			levelsToReset << level
@@ -407,7 +431,7 @@ Map classifyBatteryDevices() {
 		try {
 			def batteryLevel = device.currentBattery
 			if(batteryLevel != null) {
-				def level = getBatteryLevel(batteryLevel as Integer)
+				def level = getBatteryLevel(batteryPercent(batteryLevel) ?: 0)
 				def deviceInfo = "${device.displayName}: ${batteryLevel}%"
 				
 				switch(level) {
@@ -546,7 +570,7 @@ void handleUpwardCrossing(String deviceId, String deviceName, String previousLev
 	// Send notification if crossing into high or very_high level
 	if(newLevel == "high" || newLevel == "very_high") {
 		def crossingType = "${previousLevel} to ${newLevel}"
-		def notificationKey = "${deviceId}_${newLevel}"
+		def notificationKey = "${deviceId}_${newLevel}".toString()
 		
 		// Only notify if we haven't already notified for this level
 		if(!state.lastNotifications[notificationKey]) {
@@ -574,7 +598,7 @@ void handleUpwardCrossing(String deviceId, String deviceName, String previousLev
  */
 void handleDownwardCrossing(String deviceId, String deviceName, String previousLevel, String newLevel, Integer batteryPercent, Boolean isReplacement = false) {
 	def crossingType = "${previousLevel} to ${newLevel}"
-	def notificationKey = "${deviceId}_${newLevel}"
+	def notificationKey = "${deviceId}_${newLevel}".toString()
 	
 	// For battery replacements, always send notification without checking previous notifications
 	// For regular crossings, only notify if we haven't already notified for this level
@@ -648,7 +672,7 @@ void checkThresholdCrossing(device, String previousLevel, String newLevel, Integ
 	// Handle downward crossings (battery declining)
 	if(crossingDirection == -1) {
 		// Clear the notification flag for the level we're crossing into
-		def notificationKey = "${deviceId}_${newLevel}"
+		def notificationKey = "${deviceId}_${newLevel}".toString()
 		state.lastNotifications.remove(notificationKey)
 		
 		handleDownwardCrossing(deviceId, deviceName, previousLevel, newLevel, batteryPercent)

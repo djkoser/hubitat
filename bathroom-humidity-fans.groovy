@@ -113,6 +113,7 @@ def initialize() {
 	// Settings left over from the LED blink (removed in 1.35.0)
 	app.removeSetting("bathFanLedBlinks")
 	(1..MAX_BATHROOMS).each { n -> ["ledDevice_", "ledChannel_", "ledNormalMode_"].each { app.removeSetting("${it}${n}") } }
+	(1..count()).each { n -> Map b = st(n); if (b.containsKey("blinkStep") || b.containsKey("blinkTotal")) { b.remove("blinkStep"); b.remove("blinkTotal"); save(n, b) } }
 	// Drop state for bathrooms that were removed
 	((count() + 1)..MAX_BATHROOMS).each { state.remove("b${it}".toString()) }
 	subscribe(refSensor, "humidity", "refHandler")

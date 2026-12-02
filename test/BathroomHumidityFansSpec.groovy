@@ -60,8 +60,11 @@ class BathroomHumidityFansSpec extends Specification {
         hub.settings.bathFanLedBlinks = 3
         hub.settings.ledDevice_2 = guestFan
         hub.settings.ledNormalMode_1 = "Default"
+        hub.state.b1 = [blinkStep: 6, blinkTotal: 6, holding: false]
         when: hub.script.updated()
-        then: !hub.settings.keySet().any { it.startsWith("led") || it == "bathFanLedBlinks" }
+        then:
+        !hub.settings.keySet().any { it.startsWith("led") || it == "bathFanLedBlinks" }
+        !hub.state.b1.containsKey("blinkStep")
     }
 
     def "a second off within the override window forces the fan off and leaves it alone until dry"() {
