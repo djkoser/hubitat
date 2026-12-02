@@ -13,8 +13,7 @@
  *                (a shower starting) while delta is above bathFanStopDelta -> fan on, without
  *                waiting for the full start delta. Set the rise to 0 to turn this off.
  *   - Hold on:   while delta is above bathFanStopDelta, an "off" (paddle or remote) is
- *                refused: the fan comes straight back on, and for paddle presses the
- *                switch's LED blinks to show the press was heard.
+ *                refused: the fan comes straight back on.
  *   - Override:  a second off within bathFanOverrideSeconds of a refused one is obeyed,
  *                and the fan is left alone until delta drops back to bathFanStopDelta.
  *   - Auto off:  once delta is back within bathFanStopDelta, a fan the app turned on or
@@ -35,9 +34,8 @@
  * The app keeps the fan switch (the relay) matching the control switch; the setup steps are
  * on the app page.
  *
- * LED blink: Zooz switches (jtp10181 drivers) have no LED-blink command (flash() cycles
- * the load), so the app alternates the LED mode On/Off and then restores the chosen
- * normal mode. For a ZEN30, pick the ZEN30 itself as the LED device and "Relay".
+ * No LED blink: changing a Zooz switch's LED mode is a configuration write, and the switch
+ * flashes its LED green on every one, so a blink read as a stream of flashes. Removed in 1.35.0.
  *
  * Thresholds and timings are shared by all bathrooms (Settings section). Each bathroom's
  * state lives in state."b<n>"; timers are per-bathroom deadlines checked by one schedule.
@@ -48,7 +46,7 @@ definition(
 	name: "Bathroom Humidity Fans",
 	namespace: "djkoser",
 	author: "David Koser",
-	description: "Runs bathroom fans from humidity relative to a reference sensor, refuses off while humid, blinks the switch LED",
+	description: "Runs bathroom fans from humidity relative to a reference sensor, refuses off while humid",
 	category: "Convenience",
 	iconUrl: "", iconX2Url: "",
 	importUrl: "https://raw.githubusercontent.com/djkoser/hubitat/refs/heads/main/bathroom-humidity-fans.groovy",
@@ -67,7 +65,6 @@ preferences { page(name: "mainPage") }
 	bathFanRiseMinutes:     [5,  "Rise window (minutes)", "The period over which the fast rise is measured."],
 	bathFanMaxMinutes:      [60, "Time limit (minutes)", "After this long the app turns the fan off: one it started or held on, and one turned on by hand (paddle, Google, a rule)."],
 	bathFanOverrideSeconds: [10, "Override window (seconds)", "A second off within this long of a refused one forces the fan off until it's dry."],
-	bathFanLedBlinks:       [3,  "LED blinks", "How many times the switch LED blinks when an off is refused."],
 ]
 
 private String small(String t) { "<br><small style='color:#666'>${t}</small>" }
@@ -89,9 +86,6 @@ def mainPage() {
 					if (w) paragraph "<span style='color:#b00'>${w}</span>"
 				}
 				input "bathSensor_${i}", "capability.relativeHumidityMeasurement", title: "Humidity sensor", required: true
-				input "ledDevice_${i}", "capability.switch", title: "LED device" + small("The switch whose LED blinks when an off is refused; blank = the fan switch."), required: false
-				input "ledChannel_${i}", "enum", title: "LED channel" + small("ZEN30: Relay for the fan. Blank for single switches."), options: ["", "Relay", "Dimmer"], defaultValue: "", required: false
-				input "ledNormalMode_${i}", "enum", title: "LED mode after blinking", options: ["Default", "Reverse", "Off", "On"], defaultValue: "Default"
 				if (app.id && settings["fan_${i}"] && settings["bathSensor_${i}"]) paragraph statusText(i)
 			}
 		}
@@ -116,6 +110,9 @@ def uninstalled() { }
 
 def initialize() {
 	if (logEnable) runIn(1800, "logsOff")
+	// Settings left over from the LED blink (removed in 1.35.0)
+	app.removeSetting("bathFanLedBlinks")
+	(1..MAX_BATHROOMS).each { n -> ["ledDevice_", "ledChannel_", "ledNormalMode_"].each { app.removeSetting("${it}${n}") } }
 	// Drop state for bathrooms that were removed
 	((count() + 1)..MAX_BATHROOMS).each { state.remove("b${it}".toString()) }
 	subscribe(refSensor, "humidity", "refHandler")
@@ -163,7 +160,6 @@ private Integer bathroomFor(evt, String role) {
 //                so the app doesn't react to itself (an opposite event is still handled)
 //   relayExpect – the same for the fan switch, when a control switch stands in for it
 //   buttonAt   – last paddle press (control switch only)
-//   blinkStep / blinkTotal – LED blink progress
 private Map st(int i) { (state["b${i}".toString()] ?: [:]) as Map }
 private void save(int i, Map s) { state["b${i}".toString()] = s }
 
@@ -291,7 +287,6 @@ private void offRequest(int i, Map s, boolean physical) {
 	s.refusedAt = now()
 	if (!s.holding) startHolding(s)
 	setFan(i, s, "on")
-	if (physical) blinkLed(i)
 }
 
 // Off now; if it's humid, leave the fan alone until it's dry
@@ -416,35 +411,6 @@ private void relay(int i, Map s, String v) {
 	v == "on" ? fan(i).on() : fan(i).off()
 }
 
-// ── LED blink ────────────────────────────────────────────────────────────────
-
-private ledDev(int i) { settings["ledDevice_${i}"] ?: fan(i) }
-
-private void blinkLed(int i) {
-	def dev = ledDev(i)
-	if (!dev.hasCommand("setLEDMode")) { if (logEnable) log.debug "${dev.displayName} has no setLEDMode; no blink"; return }
-	Map s = st(i)
-	s.blinkStep = 0
-	s.blinkTotal = ((param("bathFanLedBlinks") as Integer) * 2)
-	save(i, s)
-	blinkStep([i: i])
-}
-
-def blinkStep(Map data) {
-	int i = data.i as Integer
-	Map s = st(i)
-	def dev = ledDev(i)
-	int step = (s.blinkStep ?: 0) as Integer
-	int total = (s.blinkTotal ?: 6) as Integer
-	String channel = settings["ledChannel_${i}"]
-	String mode = step >= total ? (settings["ledNormalMode_${i}"] ?: "Default") : (step % 2 == 0 ? "On" : "Off")
-	if (channel) dev.setLEDMode(channel, mode) else dev.setLEDMode(mode)
-	if (step >= total) return
-	s.blinkStep = step + 1
-	save(i, s)
-	runInMillis(700, "blinkStep", [data: [i: i], overwrite: false])
-}
-
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 private String statusText(int i) {
@@ -476,7 +442,7 @@ private String setupText() {
 	"<li><b>ZEN30</b> (fan on the relay; set these on the ZEN30 parent device): Relay Scene Control Events = <i>Enabled</i>; Relay Smart Bulb - Load Control = <i>Disable Paddle Control</i>; Relay Smart Bulb - When Paddle Disabled = <i>Doesn't Report Status or Change LED</i>. Pick the relay child as the Exhaust fan.</li>" +
 	"</ul>Don't choose <i>Disable Paddle and Z-Wave Control</i>: the app runs the fan over Z-Wave.</li>" +
 	"<li>Point Google Home, dashboards and rules (e.g. the Bedtime scene) at the control switch instead of the fan switch. Anything that still switches the fan directly gets the old behavior.</li>" +
-	"</ol><b>Buttons</b>: up = on; down = off, refused while humid (the LED blinks); double-tap down, or a second down within the override window, = off until it's dry. " +
+	"</ol><b>Buttons</b>: up = on; down = off, refused while humid; double-tap down, or a second down within the override window, = off until it's dry. " +
 	"Single button (ZEN30 relay): press = on/off; double-press = off until it's dry. Presses still work when the humidity readings are unavailable.<br><br>" +
 	"<b>Note:</b> with the paddle disabled, the wall switch only works while the hub is running this app. If you remove the app or clear a control switch, set Load Control back to <i>Enable Paddle and Z-Wave</i>."
 }

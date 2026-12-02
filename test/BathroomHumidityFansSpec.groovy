@@ -17,8 +17,8 @@ class BathroomHumidityFansSpec extends Specification {
     def setup() {
         hub = new AppHarness("bathroom-humidity-fans.groovy",
             [refSensor: ref, bathroomCount: 2, logEnable: false,
-             bathName_1: "Master Bathroom", fan_1: fan, control_1: null, paddleType_1: null, bathSensor_1: bath, ledDevice_1: null, ledChannel_1: null, ledNormalMode_1: "Default",
-             bathName_2: "Guest Bathroom", fan_2: guestFan, control_2: null, paddleType_2: null, bathSensor_2: guestBath, ledDevice_2: null, ledChannel_2: null, ledNormalMode_2: "Default"])
+             bathName_1: "Master Bathroom", fan_1: fan, control_1: null, paddleType_1: null, bathSensor_1: bath,
+             bathName_2: "Guest Bathroom", fan_2: guestFan, control_2: null, paddleType_2: null, bathSensor_2: guestBath])
         hub.state.clear()
     }
 
@@ -39,24 +39,29 @@ class BathroomHumidityFansSpec extends Specification {
         then: fan.calls.isEmpty()
     }
 
-    def "refuses an off while humid, turns the fan back on and blinks the LED for a paddle press"() {
+    def "refuses an off while humid and turns the fan back on, without touching the LED"() {
         given: humidity(60); echoOwnCommand(); fan.calls.clear()
 
         when: fanEvent("off")
 
         then:
-        fan.commandNames().first() == "on"
-        fan.calls.any { it[0] == "setLEDMode" && it[1] == "On" }
-        hub.isScheduled("blinkStep")
+        fan.commandNames() == ["on"]
         hub.logsMatching("keeping the fan on")
     }
 
-    def "a remote off is refused too, without blinking"() {
+    def "a remote off is refused too"() {
         given: humidity(60); echoOwnCommand(); fan.calls.clear()
         when: fanEvent("off", "digital")
-        then:
-        fan.commandNames() == ["on"]
-        !hub.isScheduled("blinkStep")
+        then: fan.commandNames() == ["on"]
+    }
+
+    def "clears the settings left over from the LED blink"() {
+        given:
+        hub.settings.bathFanLedBlinks = 3
+        hub.settings.ledDevice_2 = guestFan
+        hub.settings.ledNormalMode_1 = "Default"
+        when: hub.script.updated()
+        then: !hub.settings.keySet().any { it.startsWith("led") || it == "bathFanLedBlinks" }
     }
 
     def "a second off within the override window forces the fan off and leaves it alone until dry"() {
@@ -160,16 +165,6 @@ class BathroomHumidityFansSpec extends Specification {
         then: fan.calls.isEmpty()
         when: humidity(61)
         then: fan.commandNames() == ["on"]
-    }
-
-    def "blink restores the configured LED mode on the channel device"() {
-        given:
-        def parent = new FakeDevice(id: 256, displayName: "ZEN30")
-        hub.settings.ledDevice_1 = parent
-        hub.settings.ledChannel_1 = "Relay"
-        hub.state.b1 = [blinkStep: 6, blinkTotal: 6]
-        when: hub.script.blinkStep([i: 1])
-        then: parent.calls == [["setLEDMode", "Relay", "Default"]]
     }
 
     def "a fast rise starts the fan before the full start delta"() {
@@ -327,7 +322,7 @@ class BathroomHumidityFansSpec extends Specification {
         then:
         !fan.calls.any { it[0] == "off" }
         ctrl.states.switch == "on"
-        fan.calls.any { it[0] == "setLEDMode" }
+        !fan.calls.any { it[0] == "setLEDMode" }
         hub.logsMatching("keeping the fan on")
     }
 
