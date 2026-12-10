@@ -78,6 +78,7 @@ def initialize() {
 	// also cancel the pending logsOff and leave debug logging on indefinitely.
 	unschedule("initialize")
 	unschedule("scheduledPoll")
+	unschedule("handshakeWatchdog")
 	// Mark the close as deliberate so the resulting "status: closing" callback
 	// doesn't schedule a spurious reconnect (and double the backoff).
 	state.intentionalCloseAt = now()
@@ -88,6 +89,11 @@ def initialize() {
 		return
 	}
 	sendEvent(name: "connectionStatus", value: "connecting")
+	// Every step of the handshake waits on the server. If it stalls (socket
+	// opens but the login reply never comes, or our close-echo window swallows
+	// the new socket's close), nothing else would ever retry — so give the
+	// whole handshake a deadline.
+	runIn(HANDSHAKE_TIMEOUT_SECS, "handshakeWatchdog", [overwrite: true])
 	fetchInfoModel()
 	if (state.token && !tokenExpired()) {
 		// Reuse the cached token — the session endpoint rate-limits (HTTP 429),
@@ -134,6 +140,7 @@ def httpLoginCallback(response, data) {
 		// above) are transient and still retry.
 		log.error "FanSync login rejected (HTTP ${status}) — check email/password and Save Preferences"
 		unschedule("initialize")
+		unschedule("handshakeWatchdog")
 		state.reconnectDelay = null
 		sendEvent(name: "connectionStatus", value: "disconnected")
 		return
@@ -230,6 +237,7 @@ def parse(String raw) {
 			syncChildren(devices)
 			state.phase = "ready"
 			unschedule("initialize") // cancel any pending reconnect now that we're connected
+			unschedule("handshakeWatchdog")
 			sendEvent(name: "connectionStatus", value: "connected")
 			refresh()
 			schedulePoll()
@@ -361,6 +369,7 @@ private ensureChildren(String did, Map data) {
 // It is reduced to a small per-model summary and cached in state for a day.
 
 @groovy.transform.Field static final Integer INFO_MODEL_FORMAT = 2
+@groovy.transform.Field static final Integer HANDSHAKE_TIMEOUT_SECS = 60
 
 private fetchInfoModel() {
 	// Bump INFO_MODEL_FORMAT whenever the cached summary gains fields, so it is rebuilt immediately
@@ -522,7 +531,15 @@ private int nextReqId() {
 	return id
 }
 
+def handshakeWatchdog() {
+	if (state.phase == "ready") return
+	log.warn "FanSync: handshake stalled in phase ${state.phase} for ${HANDSHAKE_TIMEOUT_SECS}s"
+	scheduleReconnect()
+}
+
 private scheduleReconnect() {
+	// A reconnect is now pending; the handshake deadline would only double it
+	unschedule("handshakeWatchdog")
 	sendEvent(name: "connectionStatus", value: "disconnected")
 	// Exponential backoff, 15s → 300s max, reset on successful connect —
 	// keeps a broken account/outage from hammering the login endpoint.
