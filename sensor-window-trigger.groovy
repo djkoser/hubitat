@@ -212,7 +212,7 @@ private Integer boundMinutes(String k) {
 	TimeZone tz = location.timeZone ?: TimeZone.getDefault()
 	if (type == "time") {
 		String t = settings["${k}Time"]?.toString()
-		def m = t =~ /T(\d{2}):(\d{2})/   // the time input is stored as an ISO string in hub-local time
+		def m = t =~ /(\d{1,2}):(\d{2})/   // "HH:mm", or an ISO string in hub-local time; the first h:mm is the time
 		return m.find() ? (m.group(1) as Integer) * 60 + (m.group(2) as Integer) : null
 	}
 	Date sun = getSunriseAndSunset()?."${type}"

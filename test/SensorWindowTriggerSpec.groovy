@@ -158,6 +158,17 @@ class SensorWindowTriggerSpec extends Specification {
         then: light.commandNames() == ["on"]
     }
 
+    def "time of day: plain HH:mm settings (as the hub stores them) work"() {
+        given:
+        hub.settings.timeRestrict = true
+        hub.settings.startType = "sunset"; hub.settings.startOffset = 30    // 5:00 PM
+        hub.settings.endType = "time"; hub.settings.endTime = "02:00"
+        when: at("12:00"); allThree()
+        then: light.calls.isEmpty()
+        when: at("17:00"); allThree()
+        then: light.commandNames() == ["on"]
+    }
+
     def "time of day: off by default, so any time works"() {
         when: at("03:00"); allThree()
         then: light.commandNames() == ["on"]
