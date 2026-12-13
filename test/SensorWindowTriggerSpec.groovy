@@ -15,6 +15,8 @@ class SensorWindowTriggerSpec extends Specification {
         Map s = [logEnable: false, windowSeconds: 30, requiredCount: null, stillTriggered: false, firstSensor: null,
                  cooldownSeconds: 60, switchesOn: [light], autoOffSeconds: null, switchesOff: null,
                  notifiers: [phone], message: null, modes: null, enableSwitch: null,
+                 timeRestrict: false, startType: null, startTime: null, startOffset: null,
+                 endType: null, endTime: null, endOffset: null,
                  sensors_motion: [m1, m2], state_motion: "active", sensors_contact: [door], state_contact: "open"]
         ["acceleration", "water", "presence", "switch", "lock", "button"].each { s["sensors_$it"] = null; s["state_$it"] = null }
         hub = new AppHarness("sensor-window-trigger.groovy", s)
@@ -105,6 +107,59 @@ class SensorWindowTriggerSpec extends Specification {
 
     def "test button runs the actions"() {
         when: hub.script.appButtonHandler("testActions")
+        then: light.commandNames() == ["on"]
+    }
+
+    private void at(String hhmm) {
+        hub.clock = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").parse("2026-11-24 " + hhmm).time
+    }
+    private void hours(String start, String end) {
+        hub.settings.timeRestrict = true
+        hub.settings.startType = "time"; hub.settings.startTime = "2026-11-24T${start}:00.000-0600"
+        hub.settings.endType = "time"; hub.settings.endTime = "2026-11-24T${end}:00.000-0600"
+    }
+    private void allThree() { trip(m1); trip(m2); openDoor() }
+
+    def "time of day: fires inside the window, not outside it"() {
+        given: hours("09:00", "17:00")
+        when: at("08:59"); allThree()
+        then:
+        light.calls.isEmpty()
+        hub.logsMatching("outside 9:00 AM – 5:00 PM")
+        when: at("09:00"); allThree()
+        then: light.commandNames() == ["on"]
+    }
+
+    def "time of day: the end is exclusive"() {
+        given: hours("09:00", "17:00")
+        when: at("17:00"); allThree()
+        then: light.calls.isEmpty()
+    }
+
+    def "time of day: a window can cross midnight"() {
+        given: hours("22:00", "06:00")
+        when: at("12:00"); allThree()
+        then: light.calls.isEmpty()
+        when: at("23:30"); allThree()
+        then: light.commandNames() == ["on"]
+        when: "early next morning"
+        light.calls.clear(); hub.state.remove("cooldownUntil"); at("05:59"); allThree()
+        then: light.commandNames() == ["on"]
+    }
+
+    def "time of day: sunset with an offset until sunrise"() {
+        given:
+        hub.settings.timeRestrict = true
+        hub.settings.startType = "sunset"; hub.settings.startOffset = -30   // 4:00 PM
+        hub.settings.endType = "sunrise"; hub.settings.endOffset = 0         // 7:00 AM
+        when: at("15:59"); allThree()
+        then: light.calls.isEmpty()
+        when: at("16:00"); allThree()
+        then: light.commandNames() == ["on"]
+    }
+
+    def "time of day: off by default, so any time works"() {
+        when: at("03:00"); allThree()
         then: light.commandNames() == ["on"]
     }
 }

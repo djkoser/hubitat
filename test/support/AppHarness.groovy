@@ -28,6 +28,8 @@ class AppHarness {
     List<List> subscriptions = []
     Map<String, FakeDevice> children = [:]      // child devices by DNI
     List<Map> rooms = []                        // getRooms(): [id, name, deviceIds]
+    Map sun = [sunrise: new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").parse("2026-11-24 07:00"),
+               sunset : new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").parse("2026-11-24 16:30")]   // getSunriseAndSunset()
     String childDriverError = null              // set to make addChildDevice throw (driver not installed)
     def script
 
@@ -59,6 +61,7 @@ class AppHarness {
             unschedule       : { Object[] a -> if (a) h.scheduled.removeAll { it.method == a[0] } else h.scheduled.clear() },
             subscribe        : { Object[] a -> h.subscriptions << (a as List) },
             unsubscribe      : { Object[] a -> },
+            getSunriseAndSunset: { Object[] a -> h.sun },
             parseJson        : { String t -> new groovy.json.JsonSlurper().parseText(t) },
             httpGet          : { Object[] a ->      // sync: (params, closure)
                 h.http << [method: "GET-SYNC", params: a[0]]

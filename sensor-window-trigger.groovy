@@ -16,7 +16,9 @@
  *   - Actions: turn switches on (optionally back off after a time), turn switches off,
  *     send a notification. A virtual switch here lets Rule Machine or Google Home do more.
  *   - Cooldown: after firing, ignores triggers for this long.
- *   - Restrictions: only in chosen modes, and/or only while an enable switch is on.
+ *   - Restrictions: only between two times of day (a clock time, or sunrise/sunset with an
+ *     offset; windows past midnight work), only in chosen modes, and/or only while an enable
+ *     switch is on.
  *
  * Once the actions run, the window starts over: every sensor must trigger again.
  */
@@ -79,6 +81,15 @@ def mainPage() {
 			paragraph "<small>For anything else, turn on a virtual switch here and use it as a Rule Machine trigger.</small>"
 		}
 		section("Restrictions") {
+			input "timeRestrict", "bool", title: "Only during certain hours", defaultValue: false, submitOnChange: true
+			if (settings.timeRestrict) {
+				["start": "From", "end": "Until"].each { String k, String label ->
+					input "${k}Type", "enum", title: "  ${label}", options: ["time": "A time", "sunrise": "Sunrise", "sunset": "Sunset"], defaultValue: "time", required: true, submitOnChange: true, width: 4
+					if ((settings["${k}Type"] ?: "time") == "time") input "${k}Time", "time", title: "  …at", required: true, width: 4
+					else input "${k}Offset", "number", title: "  …offset (minutes)" + small("Negative = before."), range: "-720..720", defaultValue: 0, required: false, width: 4
+				}
+				paragraph "<small>The window can cross midnight (e.g. sunset until 7:00 AM). Triggers outside it are ignored.</small>"
+			}
 			input "modes", "mode", title: "Only in these modes", multiple: true, required: false
 			input "enableSwitch", "capability.switch", title: "Only while this switch is on", required: false
 		}
@@ -187,10 +198,56 @@ private List counted(Map trig) {
 }
 
 private String restriction() {
+	if (!inTimeWindow()) return "it's outside ${timeWindowText()}"
 	if (settings.modes && !(location.mode in settings.modes)) return "the mode is ${location.mode}"
 	if (settings.enableSwitch && settings.enableSwitch.currentValue("switch") != "on") return "${settings.enableSwitch.displayName} is off"
 	return null
 }
+
+// ── Time of day ──────────────────────────────────────────────────────────────
+
+// Minutes after local midnight for "start" or "end", or null if not set up
+private Integer boundMinutes(String k) {
+	String type = settings["${k}Type"] ?: "time"
+	TimeZone tz = location.timeZone ?: TimeZone.getDefault()
+	if (type == "time") {
+		String t = settings["${k}Time"]?.toString()
+		def m = t =~ /T(\d{2}):(\d{2})/   // the time input is stored as an ISO string in hub-local time
+		return m.find() ? (m.group(1) as Integer) * 60 + (m.group(2) as Integer) : null
+	}
+	Date sun = getSunriseAndSunset()?."${type}"
+	if (!sun) return null
+	Calendar c = Calendar.getInstance(tz)
+	c.setTime(sun)
+	int mins = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE) + ((settings["${k}Offset"] ?: 0) as Integer)
+	return ((mins % 1440) + 1440) % 1440
+}
+
+private boolean inTimeWindow() {
+	if (!settings.timeRestrict) return true
+	Integer s = boundMinutes("start"), e = boundMinutes("end")
+	if (s == null || e == null || s == e) return true   // incomplete or zero-length: don't block
+	Calendar c = Calendar.getInstance(location.timeZone ?: TimeZone.getDefault())
+	c.setTimeInMillis(now())
+	int n = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
+	return s < e ? (n >= s && n < e) : (n >= s || n < e)   // s > e: crosses midnight
+}
+
+private String clock(Integer mins) {
+	if (mins == null) return "?"
+	int h = mins.intdiv(60), m = mins % 60
+	return "${h % 12 ?: 12}:${String.format('%02d', m)} ${h < 12 ? 'AM' : 'PM'}"
+}
+
+private String boundText(String k) {
+	String type = settings["${k}Type"] ?: "time"
+	if (type == "time") return clock(boundMinutes(k))
+	int off = (settings["${k}Offset"] ?: 0) as Integer
+	String base = type == "sunrise" ? "sunrise" : "sunset"
+	return (off ? "${base} ${off > 0 ? '+' : '−'}${Math.abs(off)} min" : base) + " (${clock(boundMinutes(k))})"
+}
+
+private String timeWindowText() { "${boundText('start')} – ${boundText('end')}" }
 
 // ── Actions ──────────────────────────────────────────────────────────────────
 
@@ -225,5 +282,6 @@ private String statusText() {
 	String last = state.lastFired ? new Date(state.lastFired as Long).format("MMM d h:mm:ss a", location.timeZone) : "never"
 	String r = restriction()
 	return rows.join("<br>") + "<br><b>Needs:</b> ${needed()} of ${allSensors().size()} within ${settings.windowSeconds ?: 30}s" +
+		(settings.timeRestrict ? "<br><b>Active:</b> ${timeWindowText()}" : "") +
 		"<br><b>Last fired:</b> ${last}" + (r ? "<br><b>Paused:</b> ${r}" : "")
 }
