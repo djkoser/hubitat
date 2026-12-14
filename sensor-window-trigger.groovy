@@ -13,7 +13,8 @@
  *     state, e.g. a door that opened and closed again no longer counts.
  *   - Order (optional): the first sensor must trigger first, e.g. the outside door before
  *     the inside motion sensor.
- *   - Actions: turn switches on (optionally back off after a time), turn switches off,
+ *   - Actions: turn switches on (optionally back off after a time; a switch that was already
+ *     on, or that someone turns on by hand meanwhile, stays on), turn switches off,
  *     send a notification. A virtual switch here lets Rule Machine or Google Home do more.
  *   - Cooldown: after firing, ignores triggers for this long.
  *   - Restrictions: only between two times of day (a clock time, or sunrise/sunset with an
@@ -74,7 +75,7 @@ def mainPage() {
 		}
 		section("Actions") {
 			input "switchesOn", "capability.switch", title: "Turn these on", multiple: true, required: false, submitOnChange: true
-			if (switchesOn) input "autoOffSeconds", "number", title: "  …and back off after (seconds)" + small("0 or blank = leave them on."), range: "0..86400", required: false
+			if (switchesOn) input "autoOffSeconds", "number", title: "  …and back off after (seconds)" + small("0 or blank = leave them on. Only switches this app turned on go back off: one that was already on, or that someone turns on meanwhile, stays on until turned off."), range: "0..86400", required: false
 			input "switchesOff", "capability.switch", title: "Turn these off", multiple: true, required: false
 			input "notifiers", "capability.notification", title: "Notify", multiple: true, required: false, submitOnChange: true
 			if (notifiers) input "message", "text", title: "  …with this message" + small("%sensors% = the sensors that triggered."), required: false, defaultValue: "%name%: %sensors% triggered"
@@ -116,12 +117,27 @@ def initialize() {
 	TYPES.each { String k, List t ->
 		if (settings["sensors_${k}"]) subscribe(settings["sensors_${k}"], t[1], "sensorHandler")
 	}
+	if (switchesOn) subscribe(switchesOn, "switch", "switchHandler", [filterEvents: false])
+}
+
+// A switch turned on by anyone but this app (wall switch, dashboard, Google) stays on:
+// drop it from the pending auto-off. Turned off: nothing left to do for it.
+def switchHandler(evt) {
+	List ids = (state.autoOffIds ?: []) as List
+	String id = evt.deviceId.toString()
+	if (!ids.contains(id)) return
+	boolean ours = evt.value == "on" && state.lastFired && now() - (state.lastFired as Long) < 5000L
+	if (ours) return
+	ids.remove(id)
+	state.autoOffIds = ids
+	if (logEnable) log.debug "${evt.displayName} turned ${evt.value} by hand; it won't be turned off automatically"
+	if (!ids) unschedule("autoOff")
 }
 
 def logsOff() { app.updateSetting("logEnable", [value: "false", type: "bool"]) }
 
 def appButtonHandler(String btn) {
-	if (btn == "testActions") { log.info "${app.label}: running the actions (test)"; runActions(["test"]) }
+	if (btn == "testActions") { log.info "${app.label}: running the actions (test)"; state.lastFired = now(); runActions(["test"]) }
 	if (btn == "clearWindow") state.trig = [:]
 }
 
@@ -253,9 +269,15 @@ private String timeWindowText() { "${boundText('start')} – ${boundText('end')}
 
 private void runActions(List names) {
 	if (switchesOn) {
-		switchesOn*.on()
+		List wereOff = switchesOn.findAll { it.currentValue("switch") != "on" }
+		wereOff*.on()
 		def off = settings.autoOffSeconds as Integer
-		if (off && off > 0) runIn(off, "autoOff")
+		if (off && off > 0) {
+			// Only what this app turned on goes back off; a pending auto-off is extended
+			List ids = ((state.autoOffIds ?: []) as List) + wereOff.collect { it.id.toString() }
+			state.autoOffIds = ids.unique()
+			if (state.autoOffIds) runIn(off, "autoOff")
+		}
 	}
 	if (switchesOff) switchesOff*.off()
 	if (notifiers) {
@@ -266,7 +288,11 @@ private void runActions(List names) {
 	}
 }
 
-def autoOff() { switchesOn*.off() }
+def autoOff() {
+	List ids = (state.autoOffIds ?: []) as List
+	state.autoOffIds = []
+	(switchesOn ?: []).findAll { ids.contains(it.id.toString()) && it.currentValue("switch") == "on" }*.off()
+}
 
 // ── Status ───────────────────────────────────────────────────────────────────
 

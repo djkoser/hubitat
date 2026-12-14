@@ -82,7 +82,7 @@ class SensorWindowTriggerSpec extends Specification {
     }
 
     def "the window restarts after firing, and cooldown blocks a quick repeat"() {
-        given: trip(m1); trip(m2); openDoor(); light.calls.clear()
+        given: trip(m1); trip(m2); openDoor(); light.calls.clear(); light.states.switch = "off"
         when: hub.advance(10); trip(m1); trip(m2); openDoor()
         then: light.calls.isEmpty()
         when: hub.advance(60); trip(m1); trip(m2); openDoor()
@@ -143,7 +143,7 @@ class SensorWindowTriggerSpec extends Specification {
         when: at("23:30"); allThree()
         then: light.commandNames() == ["on"]
         when: "early next morning"
-        light.calls.clear(); hub.state.remove("cooldownUntil"); at("05:59"); allThree()
+        light.calls.clear(); light.states.switch = "off"; hub.state.remove("cooldownUntil"); at("05:59"); allThree()
         then: light.commandNames() == ["on"]
     }
 
@@ -171,6 +171,41 @@ class SensorWindowTriggerSpec extends Specification {
 
     def "time of day: off by default, so any time works"() {
         when: at("03:00"); allThree()
+        then: light.commandNames() == ["on"]
+    }
+
+    private void switchEvt(FakeDevice d, String v) { hub.script.switchHandler(hub.event(d, "switch", v, "physical")) }
+
+    def "auto-off: a light that was already on stays on"() {
+        given: hub.settings.autoOffSeconds = 300; light.states.switch = "on"
+        when: allThree()
+        then: !hub.isScheduled("autoOff")
+        when: hub.script.autoOff()
+        then:
+        light.calls.isEmpty()
+        light.states.switch == "on"
+    }
+
+    def "auto-off: a light turned on by hand meanwhile stays on"() {
+        given: hub.settings.autoOffSeconds = 300
+        when: allThree()
+        then: light.commandNames() == ["on"]
+        when: "someone presses on at the wall a minute later"
+        hub.advance(60); switchEvt(light, "on")
+        hub.script.autoOff()
+        then: light.commandNames() == ["on"]
+    }
+
+    def "auto-off: the app's own on event doesn't cancel it"() {
+        given: hub.settings.autoOffSeconds = 300
+        when: allThree(); switchEvt(light, "on"); hub.advance(300); hub.script.autoOff()
+        then: light.commandNames() == ["on", "off"]
+    }
+
+    def "auto-off: off then on by hand stays on"() {
+        given: hub.settings.autoOffSeconds = 300
+        when: allThree(); hub.advance(30); switchEvt(light, "off"); light.states.switch = "on"; switchEvt(light, "on")
+        hub.script.autoOff()
         then: light.commandNames() == ["on"]
     }
 }
