@@ -11,6 +11,9 @@
  *     included automatically; a light moved into a kept room is kept automatically.
  *   - Or turn off a chosen list instead.
  *   - Turn lights on, or on at a level; those are never turned off by the same scene.
+ *     Optionally turn them back off after some minutes (e.g. a "Leaving" scene that lights
+ *     the driveway for 5 minutes). Only lights the scene itself turned on go back off: one
+ *     already on, or turned on by hand meanwhile, stays on.
  *   - Lock locks, close garage doors, and turn camera spotlights off.
  *   - The page previews what each scene will turn off, so it's easy to check.
  */
@@ -62,6 +65,8 @@ def mainPage() {
 					(settings["dimDevs_${i}"] ?: []).each { String id ->
 						input "level_${i}_${id}", "number", title: "  ${opts[id] ?: id}: level (%)", range: "1..100", defaultValue: 100, required: true
 					}
+					if (settings["onDevs_${i}"] || settings["dimDevs_${i}"])
+						input "offAfter_${i}", "number", title: "Turn those back off after (minutes)" + small("Blank or 0 = leave them on. Lights already on, or turned on by hand meanwhile, stay on."), range: "0..1440", required: false
 				}
 				input "locks_${i}", "capability.lock", title: "Lock these", multiple: true, required: false
 				input "garageClose_${i}", "capability.garageDoorControl", title: "Close these garage doors", multiple: true, required: false
@@ -87,7 +92,13 @@ def initialize() {
 	scenes().each { int i ->
 		if (settings["trigger_${i}"]) subscribe(settings["trigger_${i}"], "switch.on", "triggerHandler")
 	}
+	// Watch lights a scene may turn back off, so a hand-on keeps them on
+	Set<String> timed = scenes().findAll { offAfterSecs(it) > 0 }.collectMany { ids("onDevs_${it}") + ids("dimDevs_${it}") } as Set
+	List watch = poolDevs().findAll { timed.contains(it.id.toString()) }
+	if (watch) subscribe(watch, "switch", "lightHandler", [filterEvents: false])
 }
+
+private int offAfterSecs(int i) { (((settings["offAfter_${i}"] ?: 0) as Integer) * 60) }
 
 def logsOff() { app.updateSetting("logEnable", [value: "false", type: "bool"]) }
 
@@ -96,6 +107,7 @@ def appButtonHandler(String btn) {
 }
 
 def triggerHandler(evt) {
+	if (evt.value != "on") return
 	scenes().findAll { int i -> settings["trigger_${i}"]?.id?.toString() == evt.deviceId?.toString() }.each { runScene(it) }
 }
 
@@ -145,12 +157,51 @@ def runScene(int i) {
 		(settings["garageClose_${i}"] ? ", close ${settings["garageClose_${i}"].size()} garage doors" : "") +
 		(settings["spotlights_${i}"] ? ", spotlights off ${settings["spotlights_${i}"].size()}" : "")
 	if (logEnable) log.debug "${sceneName(i)} off: ${p.off*.displayName}"
+	List lit = (p.on + p.dim.collect { it[0] }).findAll { it.currentValue("switch") != "on" }
 	p.off.each { it.off() }
 	p.on.each { it.on() }
 	p.dim.each { it[0].setLevel(it[1]) }
+	int secs = offAfterSecs(i)
+	if (secs > 0) {
+		Map pend = (state.pendingOff ?: [:]) as Map
+		List keep = ((pend["${i}"]?.ids ?: []) as List)   // a rerun extends what's already pending
+		pend["${i}"] = [ids: (keep + lit.collect { it.id.toString() }).unique(), due: now() + secs * 1000L, ran: now()]
+		state.pendingOff = pend
+		if (logEnable) log.debug "${sceneName(i)}: back off in ${secs / 60} min: ${lit*.displayName}"
+		runIn(secs, "sceneOffDue", [overwrite: false])
+	}
 	(settings["locks_${i}"] ?: []).each { it.lock() }
 	(settings["garageClose_${i}"] ?: []).each { if (it.currentValue("door") != "closed") it.close() }
 	(settings["spotlights_${i}"] ?: []).each { if (it.hasCommand("setSpotlight")) it.setSpotlight("off") }
+}
+
+// Turn off each scene's lights whose time is up (several runs can overlap, so check due times)
+def sceneOffDue() {
+	Map pend = (state.pendingOff ?: [:]) as Map
+	long t = now()
+	Map byId = poolDevs().collectEntries { [(it.id.toString()): it] }
+	pend.findAll { k, v -> t >= (v.due as Long) - 1000L }.each { k, v ->
+		List devs = ((v.ids ?: []) as List).collect { byId[it] }.findAll { it != null && it.currentValue("switch") == "on" }
+		if (devs) log.info "${sceneName(k as Integer)}: turning back off ${devs*.displayName.join(', ')}"
+		devs*.off()
+		pend.remove(k)
+	}
+	state.pendingOff = pend
+}
+
+// A light turned on or off by anything but the scene's own run is no longer the scene's to turn off
+def lightHandler(evt) {
+	Map pend = (state.pendingOff ?: [:]) as Map
+	String id = evt.deviceId.toString()
+	boolean changed = false
+	pend.each { k, v ->
+		List ids = (v.ids ?: []) as List
+		if (!ids.contains(id)) return
+		if (evt.value == "on" && now() - (v.ran as Long) < 5000L) return   // the scene's own on
+		ids.remove(id); v.ids = ids; changed = true
+		if (logEnable) log.debug "${evt.displayName} turned ${evt.value} by hand; ${sceneName(k as Integer)} won't turn it off"
+	}
+	if (changed) state.pendingOff = pend
 }
 
 // ── Preview ──────────────────────────────────────────────────────────────────
@@ -163,6 +214,7 @@ private String preview(int i) {
 	if (p.off) rows << "<b>Turns off (${p.off.size()}):</b> ${p.off*.displayName.join(', ')}"
 	if (p.on)  rows << "<b>Turns on:</b> ${p.on*.displayName.join(', ')}"
 	if (p.dim) rows << "<b>Sets level:</b> ${p.dim.collect { "${it[0].displayName} ${it[1]}%" }.join(', ')}"
+	if (offAfterSecs(i) > 0 && (p.on || p.dim)) rows << "<b>Back off after:</b> ${settings["offAfter_${i}"]} min (if the scene turned them on)"
 	if (settings["locks_${i}"]) rows << "<b>Locks:</b> ${settings["locks_${i}"]*.displayName.join(', ')}"
 	if (settings["garageClose_${i}"]) rows << "<b>Closes garage doors:</b> ${settings["garageClose_${i}"]*.displayName.join(', ')}"
 	if (settings["spotlights_${i}"]) rows << "<b>Spotlights off:</b> ${settings["spotlights_${i}"]*.displayName.join(', ')}"
