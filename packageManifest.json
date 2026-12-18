@@ -1,11 +1,11 @@
 {
   "packageName": "David Koser's Hubitat Apps & Drivers",
   "author": "David Koser",
-  "version": "1.40.0",
+  "version": "1.41.0",
   "minimumHEVersion": "2.2.0",
   "documentationLink": "https://github.com/djkoser/hubitat/blob/main/README.md",
   "communityLink": "",
-  "dateReleased": "2026-12-13",
+  "dateReleased": "2026-12-18",
   "category": "Convenience",
   "tags": [
     "Climate Control",
@@ -135,6 +135,13 @@
       "name": "Garage Door",
       "namespace": "djkoser",
       "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/heads/main/garage-door.groovy",
+      "required": false
+    },
+    {
+      "id": "00055b30-cf63-4069-8f02-4cd727e80e9a",
+      "name": "Stove Catalyst Probe",
+      "namespace": "djkoser",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/heads/main/stove-catalyst-probe.groovy",
       "required": false
     }
   ]

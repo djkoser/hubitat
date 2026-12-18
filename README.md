@@ -23,7 +23,18 @@ across apps or dashboards (the published outputs above).
 - **Safety Status** - View-only status device created by Safety Monitor: intrusion monitoring Armed / Disarmed / Alert and the most serious active hazard (water leak, smoke, carbon monoxide). No commands, so it can't arm or disarm; meant for Google Home (query-only Modes trait) and dashboards.
 - **FanSync Controller / FanSync Fan / FanSync Light** - Fanimation FanSync cloud integration. The controller reads Fanimation's information model (`/api:1/info-model`) and sets each device up from its model: fixed speed presets, breeze mode (speed "auto"), direction, Home Shield, fault codes, and a separate light device per light (e.g. TorchAire down and up lights) with dimming and color-temperature presets.
 - **AirGradient Local** - Polls AirGradient ONE / Open Air monitors over the local API and reports corrected PM2.5, temperature and humidity, plus CO2, VOC/NOx indices and US AQI; sets AirGradient's recommended corrections on the monitor.
+- **Stove Catalyst Probe** - Wood stove catalyst thermometer: a K-type probe read by an MCP9600 on an ESP32-C6, reporting over Zigbee (Analog Input cluster, since standard temperature reports stop at 327 °C). Catalyst temperature, catalyst status (inactive / active / too hot, with hysteresis, thresholds in preferences), the electronics box temperature, a calibration offset and an offline check. Firmware: `firmware/stove-catalyst-probe`.
 - **IKEA Tradfri Remote Control (E1810) - Power Hold** - E1810 five-button remote driver that reports holding the Power button as "held 1" (stock drivers misreport it as a Prev press).
+
+## Firmware
+
+- **firmware/stove-catalyst-probe** - Arduino sketch for the Stove Catalyst Probe (SparkFun Thing Plus ESP32-C6 + Qwiic MCP9600), a Zigbee router. Needs arduino-esp32 core 3.3.x and the SparkFun MCP9600 library:
+
+```
+arduino-cli compile -u -p <port> -b esp32:esp32:sparkfun_esp32c6_thing_plus:ZigbeeMode=zczr,PartitionScheme=zigbee_zczr firmware/stove-catalyst-probe
+```
+
+  Pairing with Hubitat needs the board close to the hub (or a router). Hold BOOT for 3 s to leave the network. After a full flash erase the board can rejoin on its own but loses its bindings: press Configure on the device.
 
 ## Build checks and tests
 
