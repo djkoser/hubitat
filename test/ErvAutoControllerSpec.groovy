@@ -273,7 +273,9 @@ class ErvAutoControllerSpec extends Specification {
         then:
         status.states.ervStatus == "Recirculate"
         status.states.ervCause == "Outdoor VOC index ≥ 400 (clears ≤ 375)"
-        status.states.tile == "<div style='line-height:1.25'><span style='font-size:1.4em'>Recirculate</span><br><span style='font-size:0.8em'>Outdoor VOC spike</span></div>"
+        status.states.tile.contains(">Recirculate</span><div style='font-size:0.7em'>Outdoor VOC spike<br>")
+        status.states.tile.contains("VOC 215")
+        status.states.tile.length() <= 1024
         status.states.ervReason == "indoor VOC index 215 ≥ 200 (Living Room), but outdoor VOC index 450 ≥ 400"
 
         when: "air clears inside its minimum run"

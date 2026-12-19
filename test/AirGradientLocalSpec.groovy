@@ -42,7 +42,9 @@ class AirGradientLocalSpec extends Specification {
         h.last("healthStatus") == "online"
         h.last("model") == "I-9PSL"
         h.last("lastUpdate") != null
-        h.last("tile") == "<div style='line-height:1.25'><span style='font-size:1.6em'>20</span> AQI<br><span style='font-size:0.8em'>71.4°F · 36%</span></div>"
+        h.last("tile").startsWith("<div style='line-height:1.2'><span style='font-size:1.5em'>20</span> AQI")
+        h.last("tile").contains("healthy<br>71.4°F · 36% RH<br>PM2.5 3.7 · CO2 572<br>VOC ")
+        h.last("tile").length() <= 1024
     }
 
     @Unroll

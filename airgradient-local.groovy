@@ -153,12 +153,13 @@ def pollResponse(resp, data) {
 	}
 	def h = num(j.rhumCompensated) != null ? num(j.rhumCompensated) : num(j.rhum)
 	if (h != null && h >= 0) send("humidity", round1(h), "%")
-	sendTile()
 
 	if (num(j.wifi) != null) send("rssi", num(j.wifi) as Integer, "dBm")
 	if (j.model)    send("model", j.model as String, null)
 	if (j.firmware) send("firmware", j.firmware as String, null)
 	if (j.serialno) send("serial", j.serialno as String, null)
+
+	sendTile()
 
 	// Changes every poll on purpose: consumers use it as a freshness heartbeat
 	sendEvent(name: "lastUpdate", value: new Date().format("yyyy-MM-dd HH:mm:ss", location.timeZone))
@@ -224,16 +225,22 @@ def correctionResponse(resp, data) {
 	runIn(5, "fetchConfig")
 }
 
-// One dashboard tile for several readings: AQI large, temperature and humidity beneath
+// One dashboard tile for several readings (an attribute value is capped at 1,024 characters)
 private void sendTile() {
-	def aqi = device.currentValue("airQualityIndex")
-	if (aqi == null) return
-	def t = device.currentValue("temperature"), h = device.currentValue("humidity")
+	def v = { String n -> device.currentValue(n) }
+	if (v("airQualityIndex") == null) return
 	def scale = location.temperatureScale ?: "F"
-	def line = [t != null ? "${t}°${scale}" : null, h != null ? "${(h as BigDecimal).setScale(0, BigDecimal.ROUND_HALF_UP)}%" : null].findAll()
-	def html = "<div style='line-height:1.25'><span style='font-size:1.6em'>${aqi}</span> AQI" +
-		(line ? "<br><span style='font-size:0.8em'>${line.join(' · ')}</span>" : "") + "</div>"
-	if (device.currentValue("tile") != html) sendEvent(name: "tile", value: html)
+	def pair = { a, b -> [a, b].findAll().join(" · ") }
+	def lines = [
+		v("airQualityDescriptive"),
+		pair(v("temperature") != null ? "${v("temperature")}°${scale}" : null,
+			 v("humidity") != null ? "${(v("humidity") as BigDecimal).setScale(0, BigDecimal.ROUND_HALF_UP)}% RH" : null),
+		pair(v("pm25") != null ? "PM2.5 ${v("pm25")}" : null, v("carbonDioxide") != null ? "CO2 ${v("carbonDioxide")}" : null),
+		pair(v("vocIndex") != null ? "VOC ${v("vocIndex")}" : null, v("noxIndex") != null ? "NOx ${v("noxIndex")}" : null)
+	].findAll()
+	def html = "<div style='line-height:1.2'><span style='font-size:1.5em'>${v("airQualityIndex")}</span> AQI" +
+		"<div style='font-size:0.7em'>${lines.join('<br>')}</div></div>"
+	if (v("tile") != html) sendEvent(name: "tile", value: html)
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────

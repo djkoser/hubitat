@@ -445,14 +445,25 @@ private void updateStatusDevice(Map r = null, Map p = null) {
 	set("ervCauseValues", groovy.json.JsonOutput.toJson(CAUSES.collect { causeLabel(it, p) }))
 	set("ervCause", causeLabel(auto ? (state.cause ?: "Air good") : "Manual", p))
 	set("ervReason", auto ? (state.reason ?: "") : "manual ERV mode (Auto is off)")
-	set("tile", "<div style='line-height:1.25'><span style='font-size:1.4em'>${s}</span>" +
-		"<br><span style='font-size:0.8em'>${auto ? (state.cause ?: 'Air good') : 'Manual'}</span></div>")
 	if (r) {
 		set("carbonDioxide", r.inCo2M?.v, "ppm")
 		set("pm25", r.inPmM?.v, "µg/m³")
 		set("vocIndex", indexText(r.inVocM?.v))
 		set("noxIndex", indexText(r.inNoxM?.v))
 	}
+	set("tile", statusTile(dev, s, auto ? (state.cause ?: "Air good") : "Manual"))
+}
+
+// One dashboard tile: status, short cause, then the worst indoor readings it is reacting to
+private String statusTile(def dev, String status, String cause) {
+	def v = { String n -> dev.currentValue(n) }
+	def pair = { a, b -> [a, b].findAll().join(" · ") }
+	def lines = [cause,
+		pair(v("carbonDioxide") != null ? "CO2 ${v("carbonDioxide")} ppm" : null, v("pm25") != null ? "PM2.5 ${v("pm25")}" : null),
+		pair(v("vocIndex") != null ? "VOC ${v("vocIndex")}" : null, v("noxIndex") != null ? "NOx ${v("noxIndex")}" : null)
+	].findAll()
+	return "<div style='line-height:1.2'><span style='font-size:1.4em'>${status}</span>" +
+		"<div style='font-size:0.7em'>${lines.join('<br>')}</div></div>"
 }
 
 // Set relays for a state. Order keeps the air handler running whenever the ERV runs.
