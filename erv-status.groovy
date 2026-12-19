@@ -23,6 +23,7 @@ metadata {
 		attribute "pm25", "number"              // worst indoor PM2.5, µg/m³
 		attribute "vocIndex", "string"          // worst indoor VOC index (1–500)
 		attribute "noxIndex", "string"          // worst indoor NOx index (1–500)
+		attribute "tile", "string"              // HTML summary for a dashboard Attribute tile: status and short cause
 	}
 }
 

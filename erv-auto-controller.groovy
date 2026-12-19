@@ -445,6 +445,8 @@ private void updateStatusDevice(Map r = null, Map p = null) {
 	set("ervCauseValues", groovy.json.JsonOutput.toJson(CAUSES.collect { causeLabel(it, p) }))
 	set("ervCause", causeLabel(auto ? (state.cause ?: "Air good") : "Manual", p))
 	set("ervReason", auto ? (state.reason ?: "") : "manual ERV mode (Auto is off)")
+	set("tile", "<div style='line-height:1.25'><span style='font-size:1.4em'>${s}</span>" +
+		"<br><span style='font-size:0.8em'>${auto ? (state.cause ?: 'Air good') : 'Manual'}</span></div>")
 	if (r) {
 		set("carbonDioxide", r.inCo2M?.v, "ppm")
 		set("pm25", r.inPmM?.v, "µg/m³")

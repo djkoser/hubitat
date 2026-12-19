@@ -273,6 +273,7 @@ class ErvAutoControllerSpec extends Specification {
         then:
         status.states.ervStatus == "Recirculate"
         status.states.ervCause == "Outdoor VOC index ≥ 400 (clears ≤ 375)"
+        status.states.tile == "<div style='line-height:1.25'><span style='font-size:1.4em'>Recirculate</span><br><span style='font-size:0.8em'>Outdoor VOC spike</span></div>"
         status.states.ervReason == "indoor VOC index 215 ≥ 200 (Living Room), but outdoor VOC index 450 ≥ 400"
 
         when: "air clears inside its minimum run"
@@ -295,6 +296,7 @@ class ErvAutoControllerSpec extends Specification {
         then:
         status.states.ervCause == "Manual"
         status.states.ervReason == "manual ERV mode (Auto is off)"
+        status.states.tile.contains(">Manual<")
     }
 
     def "the reason shows a flag that is still clearing against its clear level"() {

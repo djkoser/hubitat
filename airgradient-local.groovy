@@ -45,6 +45,7 @@ metadata {
 		attribute "model",          "string"
 		attribute "firmware",       "string"
 		attribute "serial",         "string"
+		attribute "tile",           "string"   // HTML summary for a dashboard Attribute tile: AQI, temperature, humidity
 
 		command "applyRecommendedCorrections"
 	}
@@ -152,6 +153,7 @@ def pollResponse(resp, data) {
 	}
 	def h = num(j.rhumCompensated) != null ? num(j.rhumCompensated) : num(j.rhum)
 	if (h != null && h >= 0) send("humidity", round1(h), "%")
+	sendTile()
 
 	if (num(j.wifi) != null) send("rssi", num(j.wifi) as Integer, "dBm")
 	if (j.model)    send("model", j.model as String, null)
@@ -220,6 +222,18 @@ def correctionResponse(resp, data) {
 		return
 	}
 	runIn(5, "fetchConfig")
+}
+
+// One dashboard tile for several readings: AQI large, temperature and humidity beneath
+private void sendTile() {
+	def aqi = device.currentValue("airQualityIndex")
+	if (aqi == null) return
+	def t = device.currentValue("temperature"), h = device.currentValue("humidity")
+	def scale = location.temperatureScale ?: "F"
+	def line = [t != null ? "${t}°${scale}" : null, h != null ? "${(h as BigDecimal).setScale(0, BigDecimal.ROUND_HALF_UP)}%" : null].findAll()
+	def html = "<div style='line-height:1.25'><span style='font-size:1.6em'>${aqi}</span> AQI" +
+		(line ? "<br><span style='font-size:0.8em'>${line.join(' · ')}</span>" : "") + "</div>"
+	if (device.currentValue("tile") != html) sendEvent(name: "tile", value: html)
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
