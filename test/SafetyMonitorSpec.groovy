@@ -17,14 +17,15 @@ class SafetyMonitorSpec extends Specification {
     AppHarness hub
 
     Map baseSettings() {
-        [locks: [front, garage], doors: [frontDoor], garageDoors: [overhead], cancelSwitch: cancel, sirenSwitch: null,
+        [locks: [front, garage], doors: [frontDoor], garageDoors: [overhead], cancelSwitch: cancel,
          smokeDetectors: null, coDetectors: null, leakSensors: [leak], waterValve: valve,
-         notifiers: [david], speakers: [speaker], camerasEnabled: true, cameras: [cam],
+         notifiers: [david], speakers: [speaker], cameras: [cam], intrusionSirens: [cam], intrusionSpotlights: [cam],
          alertDetections: ["person", "vehicle"], logEnable: false]
     }
 
     def setup() {
         hub = new AppHarness("safety-monitor.groovy", baseSettings(), [intrusionMonitoringEnabled: false, safetyStatus: ""])
+        hub.state.intrusionDevicesMigrated = true
     }
 
     private List texts() { david.calls.findAll { it[0] == "deviceNotification" }.collect { it[1] } }
@@ -115,6 +116,55 @@ class SafetyMonitorSpec extends Specification {
         hub.state.alertActive
         hub.isScheduled("repeatAlerts")
         hub.globals.safetyStatus == "ALERT"
+    }
+
+    def "the intrusion response uses the separately chosen sirens and spotlights"() {
+        given:
+        FakeDevice porch = new FakeDevice(id: 342, displayName: "Porch Camera", states: [spotlight: "off"])
+        hub.settings.intrusionSirens = [porch]
+        hub.settings.intrusionSpotlights = [cam]
+        hub.script.armIfAllLocked()
+
+        when: hub.script.doorOpenHandler(hub.event(frontDoor, "contact", "open"))
+
+        then:
+        porch.calls.contains(["setSiren", "on"]) && !porch.calls.any { it[0] == "setSpotlight" }
+        cam.calls.contains(["setSpotlight", "on"]) && !cam.calls.any { it[0] == "setSiren" }
+    }
+
+    def "before the first save, the old camera list and toggle still drive the intrusion response"() {
+        given:
+        hub.state.remove("intrusionDevicesMigrated")
+        hub.settings.intrusionSirens = null; hub.settings.intrusionSpotlights = null
+        hub.settings.camerasEnabled = flag
+        hub.script.armIfAllLocked()
+
+        when: hub.script.doorOpenHandler(hub.event(frontDoor, "contact", "open"))
+
+        then: cam.calls.contains(["setSiren", "on"]) == expected
+
+        where:
+        flag  || expected
+        true  || true
+        null  || true
+        false || false
+    }
+
+    def "the first save carries the old camera list over to the siren and spotlight lists"() {
+        given:
+        hub.state.remove("intrusionDevicesMigrated")
+        hub.settings.intrusionSirens = null; hub.settings.intrusionSpotlights = null
+        hub.settings.camerasEnabled = true
+        hub.settings.sirenSwitch = cancel
+
+        when: hub.script.updated()
+
+        then:
+        hub.settings.intrusionSirens == [340]
+        hub.settings.intrusionSpotlights == [340]
+        !hub.settings.containsKey("camerasEnabled")
+        !hub.settings.containsKey("sirenSwitch")
+        hub.state.intrusionDevicesMigrated
     }
 
     def "a door opening while disarmed does nothing"() {

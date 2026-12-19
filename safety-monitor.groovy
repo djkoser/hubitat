@@ -9,11 +9,12 @@
  *   - Disarms when any lock reports unlocked (doors can't open without unlocking).
  *   - A garage door opening while armed neither alerts nor disarms (arriving home opens it first);
  *     the house doors behind it are still locked and alarmed.
- *   - While armed, any door opening alerts: text + announcement + camera spotlights + sirens.
+ *   - While armed, any door opening alerts: text + announcement, and turns on the sirens and
+ *     camera spotlights chosen for intrusions. The manual "all sirens" / "all lights" switches
+ *     belong to Rule Machine, not this app.
  *   - While armed, a camera detection (person / vehicle by default) is texted, at most once
  *     per camera per safetyCameraCooldownMinutes.
- *   - The "cancel" switch (or disarming) stops spotlights and sirens.
- *   - An optional sirens switch (e.g. exposed to Google) sounds/stops every camera siren.
+ *   - The "cancel" switch (or disarming) turns those sirens and spotlights back off.
  *   - At safetyArmReminderTime, if the house isn't armed, announces what is unlocked/open.
  *
  * Environmental monitoring (always on)
@@ -66,7 +67,7 @@ preferences { page(name: "mainPage") }
 @groovy.transform.Field static final List DETECTIONS = ["person", "vehicle", "pet", "package", "motion"]
 // Settings from the retired NVR email-alert path, removed on update
 @groovy.transform.Field static final List RETIRED_SETTINGS = ["nvrIpAddress", "reolinkUsername", "reolinkPassword",
-                                                               "cameraChannels", "cameraChannelVars"]
+                                                               "cameraChannels", "cameraChannelVars", "sirenSwitch"]
 @groovy.transform.Field static final List OUTPUTS = ["intrusionMonitoringEnabled", "safetyStatus"]
 
 def mainPage() {
@@ -88,11 +89,13 @@ def mainPage() {
 			input "speakers", "capability.speechSynthesis", title: "Announce on these", multiple: true, required: false
 		}
 		section("Cameras (Reolink)") {
-			input "cameras", "capability.motionSensor", title: "Reolink cameras", multiple: true, required: false
+			input "cameras", "capability.motionSensor", title: "Reolink cameras whose detections are texted", multiple: true, required: false
 			input "alertDetections", "enum", title: "While armed, text when a camera detects (none chosen = person and vehicle)",
 				  options: DETECTIONS, multiple: true, required: false
-			input "camerasEnabled", "bool", title: "Turn on camera spotlights and sirens when a door opens while armed", defaultValue: true
-			input "sirenSwitch", "capability.switch", title: "Sirens switch (on/off sounds or stops every camera siren)", required: false
+		}
+		section("Intrusion response") {
+			input "intrusionSirens", "capability.motionSensor", title: "Sirens to sound when a door opens while armed (Reolink cameras; cancel stops them)", multiple: true, required: false
+			input "intrusionSpotlights", "capability.motionSensor", title: "Spotlights to turn on when a door opens while armed (Reolink cameras; cancel turns them off)", multiple: true, required: false
 		}
 		if (app.id) {
 			section("Status") {
@@ -121,6 +124,7 @@ def updated() {
 	// Clean-up from the retired NVR email-alert path
 	["reolinkAuthFailed", "reolinkToken", "reolinkTokenExpires", "hubVarsMigrated"].each { state.remove(it) }
 	RETIRED_SETTINGS.each { if (settings.containsKey(it)) app.removeSetting(it) }
+	migrateIntrusionDevices()
 	initialize()
 }
 def uninstalled() { removeAllInUseGlobalVar() }
@@ -136,7 +140,6 @@ def initialize() {
 	subscribe(doors, "contact.closed", "closedHandler")
 	if (garageDoors) subscribe(garageDoors, "door", "garageDoorHandler")
 	if (cancelSwitch) subscribe(cancelSwitch, "switch.on", "cancelHandler")
-	if (sirenSwitch) subscribe(sirenSwitch, "switch", "sirenSwitchHandler")
 	if (cameras) detectionTypes().each { subscribe(cameras, it, "cameraDetectionHandler") }
 	if (smokeDetectors) subscribe(smokeDetectors, "smoke", "smokeHandler")
 	if (coDetectors) subscribe(coDetectors, "carbonMonoxide", "coHandler")
@@ -221,17 +224,11 @@ def cancelHandler(evt) {
 	clearAllAlerts()   // acknowledges environmental alerts too: their announcements stop repeating
 }
 
-def sirenSwitchHandler(evt) {
-	log.info "Sirens turned ${evt.value} by ${evt.displayName}"
-	cameraSirens(evt.value == "on")
-}
-
 private void stopAlert() {
 	if (state.alertActive) {
 		cameraSpotlights(false)
 		cameraSirens(false)
 	}
-	if (sirenSwitch?.currentValue("switch") == "on") sirenSwitch.off()
 	state.alertActive = false
 	clearAlert("intrusion")
 	publishStatus()
@@ -372,13 +369,31 @@ private List allMonitored() {
 // ── Cameras ──────────────────────────────────────────────────────────────────
 
 private void cameraSpotlights(boolean on) {
-	if (camerasEnabled == false) return
-	cameras?.each { if (it.hasCommand("setSpotlight")) it.setSpotlight(on ? "on" : "off") }
+	intrusionDevices("intrusionSpotlights", "setSpotlight").each { it.setSpotlight(on ? "on" : "off") }
 }
 
 private void cameraSirens(boolean on) {
-	if (camerasEnabled == false) return
-	cameras?.each { if (it.hasCommand("setSiren")) it.setSiren(on ? "on" : "off") }
+	intrusionDevices("intrusionSirens", "setSiren").each { it.setSiren(on ? "on" : "off") }
+}
+
+// Until migrateIntrusionDevices() has run (the first save after updating), the old settings
+// still apply: every selected camera, unless the old "spotlights and sirens" toggle was off.
+private List intrusionDevices(String setting, String command) {
+	def devices = state.intrusionDevicesMigrated ? settings[setting] : (settings.camerasEnabled == false ? [] : cameras)
+	return (devices ?: []).findAll { it.hasCommand(command) }
+}
+
+// One-time carry-over from the old single camera list + toggle to the separate siren and
+// spotlight lists, so the first save keeps today's intrusion response.
+private void migrateIntrusionDevices() {
+	if (state.intrusionDevicesMigrated) return
+	if (settings.camerasEnabled != false && cameras) {
+		def ids = { String cmd -> cameras.findAll { it.hasCommand(cmd) }.collect { it.id } }
+		if (settings.intrusionSirens == null) app.updateSetting("intrusionSirens", [type: "capability.motionSensor", value: ids("setSiren")])
+		if (settings.intrusionSpotlights == null) app.updateSetting("intrusionSpotlights", [type: "capability.motionSensor", value: ids("setSpotlight")])
+	}
+	if (settings.containsKey("camerasEnabled")) app.removeSetting("camerasEnabled")
+	state.intrusionDevicesMigrated = true
 }
 
 // While armed, text camera detections (live from the Reolink Integration), at most once per
