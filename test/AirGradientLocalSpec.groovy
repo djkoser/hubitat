@@ -47,6 +47,21 @@ class AirGradientLocalSpec extends Specification {
         h.last("tile").length() <= 1024
     }
 
+    def "the tile uses values from this poll even if the hub still reports the old ones"() {
+        given:
+        def h = ag()
+        h.current.airQualityDescriptive = "healthy"
+        def json = new JsonSlurper().parseText(new File("test/fixtures/airgradient-one-measures.json").text)
+        json.pm02Compensated = 10.1
+        h.laggingReads = ["airQualityDescriptive", "airQualityIndex", "pm25"] as Set
+
+        when: h.script.pollResponse(DeviceHarness.response(200, json), null)
+
+        then:
+        h.last("airQualityDescriptive") == "moderate"
+        h.last("tile").contains(">53</span> AQI") && h.last("tile").contains("moderate<br>")
+    }
+
     @Unroll
     def "AQI #idx is category '#category'"() {
         expect: ag().script.aqiCategory(idx) == category

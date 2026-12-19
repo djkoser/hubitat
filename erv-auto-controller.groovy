@@ -435,7 +435,9 @@ private void updateStatusDevice(Map r = null, Map p = null) {
 	def dev = getChildDevice(statusDni())
 	if (!dev) return
 	p = p ?: PARAMS.collectEntries { n, d -> [(n): param(n)] }
+	Map sent = [:]   // the tile reads these first: currentValue() can lag a value sent in this same run
 	def set = { String name, def value, String unit = null ->
+		if (value != null) sent[name] = value
 		if (value != null && dev.currentValue(name)?.toString() != value.toString())
 			dev.sendEvent(name: name, value: value, unit: unit)
 	}
@@ -451,12 +453,12 @@ private void updateStatusDevice(Map r = null, Map p = null) {
 		set("vocIndex", indexText(r.inVocM?.v))
 		set("noxIndex", indexText(r.inNoxM?.v))
 	}
-	set("tile", statusTile(dev, s, auto ? (state.cause ?: "Air good") : "Manual"))
+	set("tile", statusTile(dev, sent, s, auto ? (state.cause ?: "Air good") : "Manual"))
 }
 
 // One dashboard tile: status, short cause, then the worst indoor readings it is reacting to
-private String statusTile(def dev, String status, String cause) {
-	def v = { String n -> dev.currentValue(n) }
+private String statusTile(def dev, Map sent, String status, String cause) {
+	def v = { String n -> sent.containsKey(n) ? sent[n] : dev.currentValue(n) }
 	def pair = { a, b -> [a, b].findAll().join(" · ") }
 	def lines = [cause,
 		pair(v("carbonDioxide") != null ? "CO2 ${v("carbonDioxide")} ppm" : null, v("pm25") != null ? "PM2.5 ${v("pm25")}" : null),

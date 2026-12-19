@@ -28,6 +28,7 @@ class DeviceHarness {
     List<String> logs = []
     def parent
     def script
+    Set laggingReads = []   // attributes whose currentValue() keeps its old value after sendEvent (as the hub can)
 
     DeviceHarness(String file, Map settings = [:], Map data = [:], def parent = null) {
         this.settings = new LinkedHashMap(settings)
@@ -54,7 +55,7 @@ class DeviceHarness {
             getDevice      : { -> device },
             getParent      : { -> h.parent },
             now            : { -> h.clock },
-            sendEvent      : { Map m -> h.events << m; h.current[m.name] = m.value },
+            sendEvent      : { Map m -> h.events << m; if (!(m.name in h.laggingReads)) h.current[m.name] = m.value },
             getDataValue   : { String k -> h.data[k] },
             updateDataValue: { String k, String v -> h.data[k] = v },
             removeDataValue: { String k -> h.data.remove(k) },

@@ -227,7 +227,7 @@ def correctionResponse(resp, data) {
 
 // One dashboard tile for several readings (an attribute value is capped at 1,024 characters)
 private void sendTile() {
-	def v = { String n -> device.currentValue(n) }
+	def v = { String n -> sentThisRun.containsKey(n) ? sentThisRun[n] : device.currentValue(n) }
 	if (v("airQualityIndex") == null) return
 	def scale = location.temperatureScale ?: "F"
 	def pair = { a, b -> [a, b].findAll().join(" · ") }
@@ -245,7 +245,12 @@ private void sendTile() {
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
+// Values sent during this run: on the hub, currentValue() can still return the old value
+// of an attribute sent moments earlier in the same run, so the tile reads these first
+@groovy.transform.Field Map sentThisRun = [:]
+
 private void send(String name, value, String unit) {
+	sentThisRun[name] = value
 	def m = [name: name, value: value]
 	if (unit) m.unit = unit
 	sendEvent(m)
