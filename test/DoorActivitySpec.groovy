@@ -242,6 +242,18 @@ class DoorActivitySpec extends Specification {
         hub.state.calStatus.startsWith("Dropped a create (404)")
     }
 
+    def "a failed test keeps Google's error body"() {
+        given: start([calEnable: true, calId: "cal", calKey: keyJson()])
+        when:
+        hub.script.appButtonHandler("calTest")
+        grantToken()
+        Map t = hub.http.find { it.callback == "calTestResponse" }
+        hub.script.calTestResponse(new Expando(getStatus: { -> 404 }, getErrorMessage: { -> "Not Found" },
+            getErrorData: { -> '{"error":{"code":404,"message":"Not Found"}}' }), t.data)
+        then:
+        hub.state.calStatus.contains('Google said: Not Found | {"error":{"code":404,"message":"Not Found"}}')
+    }
+
     def "the calendar is left alone when it's turned off"() {
         when: door(william, "open")
         then: hub.http.isEmpty()

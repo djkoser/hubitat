@@ -38,7 +38,8 @@ preferences { page(name: "mainPage") }
 @groovy.transform.Field static final int TILE_LIMIT = 1024           // classic dashboards cut attribute text past this
 @groovy.transform.Field static final int TOKEN_MARGIN_SECONDS = 300  // renew the access token this long before it expires
 @groovy.transform.Field static final int BUSY_TIMEOUT_SECONDS = 90
-@groovy.transform.Field static final int CLOCK_SKEW_SECONDS = 30     // token issue time is backdated this much   // a request with no callback after this is treated as lost
+@groovy.transform.Field static final int CLOCK_SKEW_SECONDS = 30
+@groovy.transform.Field static final int ERROR_DETAIL_CHARS = 1000  // Google error text kept in the status     // token issue time is backdated this much   // a request with no callback after this is treated as lost
 @groovy.transform.Field static final String TOKEN_URI = "https://oauth2.googleapis.com/token"
 @groovy.transform.Field static final String CAL_API = "https://www.googleapis.com"
 @groovy.transform.Field static final String CAL_SCOPE = "https://www.googleapis.com/auth/calendar.events"
@@ -364,8 +365,13 @@ private void retryLater(String why) {
 	runIn(retrySeconds(), "processQueue", [overwrite: true])
 }
 
+// Google's error body (JSON with error.message and reason) when there is one, else the HTTP message
 private String errorText(resp) {
-	try { return (resp.getErrorMessage() ?: "no detail").toString().take(200) } catch (e) { return "no detail" }
+	String msg = null, body = null
+	try { msg = resp.getErrorMessage()?.toString() } catch (e) { }
+	try { body = resp.getErrorData()?.toString() } catch (e) { }
+	String detail = [msg, body].findAll().join(" | ")
+	return detail ? detail.take(ERROR_DETAIL_CHARS) : "no detail"
 }
 
 private int retrySeconds() { (calRetrySeconds ?: DEFAULT_RETRY_SECONDS) as int }
@@ -386,8 +392,9 @@ def calTestResponse(resp, data) {
 	state.remove("calTesting")
 	int status = resp.getStatus()
 	state.calStatus = status == 200 ? "Test OK: the key can read and write this calendar." :
-		status == 404 ? "Test failed (404): calendar not found, or not shared with ${keyInfo()?.client_email}." :
+		status == 404 ? "Test failed (404): calendar not found, or not shared with ${keyInfo()?.client_email}. Google said: ${errorText(resp)}" :
 		"Test failed (${status}): ${errorText(resp)}"
+	if (status != 200) log.warn state.calStatus
 }
 
 // ── Google auth: service account → access token ──────────────────────────────
