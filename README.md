@@ -38,6 +38,12 @@ arduino-cli compile -u -p <port> -b esp32:esp32:sparkfun_esp32c6_thing_plus:Zigb
 
   Pairing with Hubitat needs the board close to the hub (or a router). Hold BOOT for 3 s to leave the network. After a full flash erase the board can rejoin on its own but loses its bindings: press Configure on the device.
 
+## Releasing
+
+Commit code changes, then run `scripts/release.sh MAJOR.MINOR.PATCH`. It runs the tests, sets the version in `packageManifest.json`, points every app and driver `location` at the new tag (`refs/tags/vX.Y.Z/...`), commits, tags `vX.Y.Z` and pushes both. Then use HPM → Update (and Modify for new optional components).
+
+Tag URLs keep HPM from installing stale code: raw.githubusercontent.com caches each URL for up to 5 minutes and can't be purged, so a branch URL can serve the old file right after a push; a new tag's URLs have nothing cached.
+
 ## Build checks and tests
 
 ```
