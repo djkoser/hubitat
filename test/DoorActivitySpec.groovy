@@ -147,7 +147,7 @@ class DoorActivitySpec extends Specification {
         calCalls().size() == 1
         Map c = calCalls()[0]
         c.method == "POST"
-        c.params.path == "/calendar/v3/calendars/door%40group.calendar.google.com/events"
+        c.params.path == "/calendar/v3/calendars/door@group.calendar.google.com/events"   // raw: the hub encodes it
         c.params.headers.Authorization == "Bearer tok"
         c.params.body.summary == "William's Door open"
         c.params.body.start.dateTime == "2026-11-24T12:00:00-06:00"

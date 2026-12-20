@@ -292,7 +292,7 @@ private void markSent() {
 }
 
 private void sendOp(Map op) {
-	String path = "/calendar/v3/calendars/${URLEncoder.encode(calId as String, 'UTF-8')}/events"
+	String path = eventsPath()
 	Map headers = [Authorization: "Bearer ${state.token}"]
 	if (op.op == "create") {
 		long end = op.end ? op.end as long : (op.start as long) + placeholderMs()
@@ -309,7 +309,7 @@ private void sendOp(Map op) {
 		long start = (op.key as String).tokenize("-").last() as long
 		Map body = [end: [dateTime: rfc3339(op.end as long)], description: closedText(start, op.end as long)]
 		markSent()
-		asynchttpPatch("calResponse", [uri: CAL_API, path: "${path}/${URLEncoder.encode(eventId, 'UTF-8')}", headers: headers, body: body,
+		asynchttpPatch("calResponse", [uri: CAL_API, path: "${path}/${eventId}", headers: headers, body: body,
 			requestContentType: "application/json", contentType: "application/json", timeout: 20], [key: op.key, op: "close"])
 	}
 }
@@ -374,6 +374,10 @@ private String errorText(resp) {
 	return detail ? detail.take(ERROR_DETAIL_CHARS) : "no detail"
 }
 
+// Raw IDs: Hubitat's HTTP client percent-encodes the path itself, so encoding here too sent
+// "%2540" for the "@" and Google answered 404 notFound
+private String eventsPath() { "/calendar/v3/calendars/${calId}/events" }
+
 private int retrySeconds() { (calRetrySeconds ?: DEFAULT_RETRY_SECONDS) as int }
 private long placeholderMs() { ((calPlaceholderMinutes ?: DEFAULT_PLACEHOLDER_MINUTES) as long) * 60000L }
 private String rfc3339(long t) { new Date(t).format("yyyy-MM-dd'T'HH:mm:ssXXX", location.timeZone) }
@@ -383,7 +387,7 @@ private String closedText(long start, long end) { "Opened ${clock(start)}, close
 // ── Google Calendar: test button ─────────────────────────────────────────────
 
 private void calTestRequest() {
-	String path = "/calendar/v3/calendars/${URLEncoder.encode(calId as String, 'UTF-8')}/events"
+	String path = eventsPath()
 	asynchttpGet("calTestResponse", [uri: CAL_API, path: path, query: [maxResults: 1], headers: [Authorization: "Bearer ${state.token}"],
 		contentType: "application/json", timeout: 20])
 }
