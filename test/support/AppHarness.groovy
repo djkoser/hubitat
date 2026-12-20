@@ -71,6 +71,7 @@ class AppHarness {
             },
             asynchttpPost    : { Object[] a -> h.http << [method: "POST", callback: a[0], params: a[1], data: a.length > 2 ? a[2] : null] },
             asynchttpGet     : { Object[] a -> h.http << [method: "GET", callback: a[0], params: a[1], data: a.length > 2 ? a[2] : null] },
+            asynchttpPatch   : { Object[] a -> h.http << [method: "PATCH", callback: a[0], params: a[1], data: a.length > 2 ? a[2] : null] },
             // Child devices are FakeDevices (in h.children) behind a ChildDeviceWrapper facade
             getChildDevice   : { String dni -> h.children[dni] ? h.childWrapper(h.children[dni]) : null },
             addChildDevice   : { Object[] a ->   // (namespace, typeName, dni, props)

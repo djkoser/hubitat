@@ -1,11 +1,11 @@
 {
   "packageName": "David Koser's Hubitat Apps & Drivers",
   "author": "David Koser",
-  "version": "1.43.2",
+  "version": "1.44.0",
   "minimumHEVersion": "2.2.0",
   "documentationLink": "https://github.com/djkoser/hubitat/blob/main/README.md",
   "communityLink": "",
-  "dateReleased": "2026-12-19",
+  "dateReleased": "2026-12-20",
   "category": "Convenience",
   "tags": [
     "Climate Control",
@@ -78,6 +78,14 @@
       "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/heads/main/scenes.groovy",
       "required": false,
       "oauth": false
+    },
+    {
+      "id": "63253e22-6b06-4f68-9c01-279f8d8db21a",
+      "name": "Door Activity",
+      "namespace": "djkoser",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/heads/main/door-activity.groovy",
+      "required": false,
+      "oauth": false
     }
   ],
   "drivers": [
@@ -142,6 +150,13 @@
       "name": "Stove Catalyst Probe",
       "namespace": "djkoser",
       "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/heads/main/stove-catalyst-probe.groovy",
+      "required": false
+    },
+    {
+      "id": "71517384-e41c-473e-a7e9-ac34c8d0855b",
+      "name": "Door Activity Status",
+      "namespace": "djkoser",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/heads/main/door-activity-status.groovy",
       "required": false
     }
   ]
