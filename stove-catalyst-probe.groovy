@@ -15,10 +15,14 @@
  * catalystStatus follows the stove manual's zones with hysteresis: "active" at or above the active
  * threshold, back to "inactive" below it minus the deadband; "too hot" only once a too-hot threshold
  * is set (the manual gives no number: calibrate against the factory dial first).
+ *
+ * catalystZone repeats the status as a label that carries the thresholds ("Active, 600 to 1300°F"), and
+ * catalystZoneValues lists every label as JSON. Both are for Google Home (Google Home Community Modes
+ * trait, values "@catalystZoneValues"), so Google can say where the catalyst sits between good and bad.
  */
 import groovy.transform.Field
 
-@Field static final String DRIVER_VERSION = '1.0.0'
+@Field static final String DRIVER_VERSION = '1.1.0'
 @Field static final int CLUSTER_ANALOG_INPUT = 0x000C
 @Field static final int ATTR_PRESENT_VALUE = 0x0055
 @Field static final int ENDPOINT_CATALYST = 0x01
@@ -48,6 +52,8 @@ metadata {
         capability 'HealthCheck'
 
         attribute 'catalystStatus', 'enum', ['inactive', 'active', 'too hot', 'fault']
+        attribute 'catalystZone', 'string'
+        attribute 'catalystZoneValues', 'string'    // JSON list of every catalystZone label (for Google Home)
         attribute 'boardTemperature', 'number'
         attribute 'healthStatus', 'enum', ['online', 'offline']
         attribute 'lastReading', 'date'
@@ -74,6 +80,7 @@ metadata {
 void installed() {
     log.info "${device.displayName}: installed (driver ${DRIVER_VERSION})"
     sendEvent(name: 'catalystStatus', value: 'inactive')
+    publishZones()
     scheduleHealthCheck()
 }
 
@@ -85,6 +92,7 @@ void scheduleHealthCheck() {
 void updated() {
     unschedule()
     if (logEnable) runIn(LOGS_OFF_SECONDS, 'logsOff')
+    publishZones()
     sendZigbee(configure())
 }
 
@@ -149,6 +157,7 @@ void handleReading(int endpoint, Float celsius) {
         if (celsius == null || celsius.isNaN()) {
             if (device.currentValue('catalystStatus') != 'fault') {
                 sendEvent(name: 'catalystStatus', value: 'fault', descriptionText: "${device.displayName}: can't read the thermocouple amplifier")
+                publishZone('fault')
                 log.warn "${device.displayName}: probe fault (the firmware can't read the MCP9600)"
             }
             return
@@ -185,6 +194,36 @@ void updateStatus(BigDecimal t) {
         sendEvent(name: 'catalystStatus', value: next, descriptionText: "${device.displayName} catalyst is ${next}")
         if (txtEnable) log.info "${device.displayName} catalyst is ${next} (${t}°${location.temperatureScale})"
     }
+    if (next != current || device.currentValue('catalystZone') == null) publishZone(next)
+}
+
+/** Each status's label, with the thresholds in it, in order from cold to fault */
+Map<String, String> zoneLabels() {
+    String unit = "°${location.temperatureScale}"
+    String active = formatDegrees((activeAbove ?: DEFAULT_ACTIVE_ABOVE) as BigDecimal)
+    String tooHot = tooHotAbove != null ? formatDegrees(tooHotAbove as BigDecimal) : null
+    Map<String, String> labels = [inactive: "Inactive, below ${active}${unit}".toString()]
+    if (tooHot != null) {
+        labels.active = "Active, ${active} to ${tooHot}${unit}".toString()
+        labels['too hot'] = "Too hot, ${tooHot}${unit} and up".toString()
+    } else {
+        labels.active = "Active, ${active}${unit} and up".toString()
+    }
+    labels.fault = 'Probe fault'
+    return labels
+}
+
+static String formatDegrees(BigDecimal d) { d.stripTrailingZeros().toPlainString() }
+
+void publishZone(String status) {
+    String label = zoneLabels()[status]
+    if (label != null) sendEvent(name: 'catalystZone', value: label)
+}
+
+/** Publishes the label list, then relabels the current status (thresholds may have changed) */
+void publishZones() {
+    sendEvent(name: 'catalystZoneValues', value: groovy.json.JsonOutput.toJson(zoneLabels().values() as List))
+    publishZone(device.currentValue('catalystStatus') ?: 'inactive')
 }
 
 void markOnline() {

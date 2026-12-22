@@ -107,6 +107,28 @@ class StoveCatalystProbeSpec extends Specification {
         then: h.scheduled*.method.contains('healthCheck')
     }
 
+    def "zone labels carry the thresholds and follow the status"() {
+        given: def h = probe(activeAbove: 600, tooHotAbove: 1300, statusDeadband: 50)
+        when: h.script.publishZones()
+        then:
+        new groovy.json.JsonSlurper().parseText(h.last('catalystZoneValues') as String) ==
+                ['Inactive, below 600°F', 'Active, 600 to 1300°F', 'Too hot, 1300°F and up', 'Probe fault']
+        h.last('catalystZone') == 'Inactive, below 600°F'
+        when: status(h, 650)
+        then: h.last('catalystZone') == 'Active, 600 to 1300°F'
+        when: status(h, 1310)
+        then: h.last('catalystZone') == 'Too hot, 1300°F and up'
+        when: h.script.handleReading(1, Float.NaN)
+        then: h.last('catalystZone') == 'Probe fault'
+    }
+
+    def "without a too-hot threshold the active zone is open-ended"() {
+        given: def h = probe(activeAbove: 600)
+        when: h.script.publishZones()
+        then: new groovy.json.JsonSlurper().parseText(h.last('catalystZoneValues') as String) ==
+                ['Inactive, below 600°F', 'Active, 600°F and up', 'Probe fault']
+    }
+
     /** Feed a °F value through the catalyst endpoint and return the status */
     String status(DeviceHarness h, BigDecimal fahrenheit) {
         h.script.handleReading(1, ((fahrenheit - 32) * 5 / 9) as float)
