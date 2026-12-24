@@ -3,9 +3,18 @@ import spock.lang.Unroll
 import support.DeviceHarness
 
 class StoveCatalystProbeSpec extends Specification {
+    List<List<String>> sent = []    // each batch of Zigbee commands the driver sends
+
     DeviceHarness probe(Map settings = [:]) {
-        new DeviceHarness("stove-catalyst-probe.groovy", [activeAbove: 500, statusDeadband: 25, catalystOffset: 0,
+        def h = new DeviceHarness("stove-catalyst-probe.groovy", [activeAbove: 500, statusDeadband: 25, catalystOffset: 0,
                                                           offlineAfterMinutes: 15, txtEnable: false, logEnable: false] + settings)
+        // hubitat_ci can't supply the hub's zigbee object, so reads are stubbed and sent commands captured
+        def mc = new ExpandoMetaClass(h.script.getClass(), false, true)
+        mc.refresh = { -> [] }
+        mc.sendZigbee = { List cmds -> sent << cmds }
+        mc.initialize()
+        h.script.setMetaClass(mc)
+        return h
     }
 
     static String floatHex(float f) { String.format('%08X', Float.floatToIntBits(f)) }
@@ -105,6 +114,27 @@ class StoveCatalystProbeSpec extends Specification {
         given: def h = probe()
         when: h.script.installed()
         then: h.scheduled*.method.contains('healthCheck')
+    }
+
+    def "hub startup schedules the reporting setup and the offline check"() {
+        given: def h = probe()
+        when: h.script.initialize()
+        then: h.scheduled*.method.containsAll(['restoreReporting', 'healthCheck'])
+    }
+
+    def "a silent catalyst gets its reporting set up again, even while the board still reports"() {
+        given: def h = probe(reportMaxSeconds: 300)
+        h.script.handleReading(1, 100.0f)
+        when: h.clock += 10 * 60000L; h.script.healthCheck()
+        then: sent.isEmpty()
+        when: h.clock += 2 * 60000L; h.script.handleReading(2, 30.0f); h.script.healthCheck()
+        then:
+        sent.size() == 1
+        sent[0].findAll { it.startsWith('zdo bind') }.size() == 2
+        sent[0].any { it.startsWith('he cr') && it.contains('0x01 0x000C 0x0055 0x39 10 300 {00000040}') }
+        sent[0].any { it.startsWith('he cr') && it.contains('0x02 0x000C 0x0055 0x39 10 300 {0000003F}') }
+        when: h.script.handleReading(1, 100.0f); h.script.healthCheck()
+        then: sent.size() == 1
     }
 
     def "zone labels carry the thresholds and follow the status"() {

@@ -19,10 +19,14 @@
  * catalystZone repeats the status as a label that carries the thresholds ("Active, 600 to 1300°F"), and
  * catalystZoneValues lists every label as JSON. Both are for Google Home (Google Home Community Modes
  * trait, values "@catalystZoneValues"), so Google can say where the catalyst sits between good and bad.
+ *
+ * Reporting restores itself: the probe can stop sending reports while still answering reads (seen when the hub
+ * restarted for a platform update, Dec 22 2026). The driver sends the binding and reporting setup again after every
+ * hub start, and whenever the catalyst has missed two heartbeats.
  */
 import groovy.transform.Field
 
-@Field static final String DRIVER_VERSION = '1.1.0'
+@Field static final String DRIVER_VERSION = '1.2.0'
 @Field static final int CLUSTER_ANALOG_INPUT = 0x000C
 @Field static final int ATTR_PRESENT_VALUE = 0x0055
 @Field static final int ENDPOINT_CATALYST = 0x01
@@ -41,6 +45,9 @@ import groovy.transform.Field
 @Field static final int LOGS_OFF_SECONDS = 1800
 @Field static final int HEALTH_CHECK_SECONDS = 300
 @Field static final int ZIGBEE_COMMAND_DELAY_MS = 200
+@Field static final int STARTUP_CONFIGURE_SECONDS = 120         // let the Zigbee radio settle after a hub start
+@Field static final int MISSED_HEARTBEATS_BEFORE_RESTORE = 2
+@Field static final int HEARTBEAT_GRACE_SECONDS = 60
 
 metadata {
     definition(name: 'Stove Catalyst Probe', namespace: 'djkoser', author: 'David Koser', singleThreaded: true,
@@ -50,6 +57,7 @@ metadata {
         capability 'Configuration'
         capability 'Refresh'
         capability 'HealthCheck'
+        capability 'Initialize'     // the hub runs initialize() at startup
 
         attribute 'catalystStatus', 'enum', ['inactive', 'active', 'too hot', 'fault']
         attribute 'catalystZone', 'string'
@@ -87,6 +95,17 @@ void installed() {
 /** Pairing runs installed() and configure(), not updated(), so both paths start the offline check. */
 void scheduleHealthCheck() {
     runIn(HEALTH_CHECK_SECONDS, 'healthCheck')
+}
+
+/** Hub startup: reports may not survive a hub restart, so set them up again once Zigbee has settled. */
+void initialize() {
+    scheduleHealthCheck()
+    runIn(STARTUP_CONFIGURE_SECONDS, 'restoreReporting')
+}
+
+void restoreReporting() {
+    log.info "${device.displayName}: sending the binding and reporting setup"
+    sendZigbee(configure())
 }
 
 void updated() {
@@ -154,6 +173,7 @@ void handleMessage(Map msg) {
 void handleReading(int endpoint, Float celsius) {
     markOnline()
     if (endpoint == ENDPOINT_CATALYST) {
+        state.lastCatalystReport = now()
         if (celsius == null || celsius.isNaN()) {
             if (device.currentValue('catalystStatus') != 'fault') {
                 sendEvent(name: 'catalystStatus', value: 'fault', descriptionText: "${device.displayName}: can't read the thermocouple amplifier")
@@ -240,6 +260,18 @@ void healthCheck() {
         sendEvent(name: 'healthStatus', value: 'offline')
         log.warn "${device.displayName}: no reports for over ${offlineAfterMinutes ?: DEFAULT_OFFLINE_AFTER_MINUTES} minutes"
     }
+    if (catalystReportsMissing()) {
+        log.warn "${device.displayName}: the catalyst missed ${MISSED_HEARTBEATS_BEFORE_RESTORE} heartbeat reports"
+        restoreReporting()
+    }
+}
+
+/** The probe reports at least every reportMaxSeconds even when nothing changes, so a longer silence means reporting stopped. */
+boolean catalystReportsMissing() {
+    Long last = (state.lastCatalystReport ?: state.lastReport) as Long
+    if (last == null) return false
+    long maxS = (reportMaxSeconds ?: DEFAULT_REPORT_MAX_SECONDS) as long
+    return now() - last > (maxS * MISSED_HEARTBEATS_BEFORE_RESTORE + HEARTBEAT_GRACE_SECONDS) * 1000L
 }
 
 BigDecimal toHubScale(Float celsius) {

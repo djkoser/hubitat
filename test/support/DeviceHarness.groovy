@@ -41,7 +41,7 @@ class DeviceHarness {
         def location = [getTimeZone: { TimeZone.getTimeZone("America/Chicago") },
                         getTemperatureScale: { "F" }] as me.biocomp.hubitat_ci.api.common_api.Location
         def device = [getDisplayName: { "Test Device" }, getLabel: { "Test Device" }, getName: { "Test Device" },
-                      getId: { 1L }, getDeviceNetworkId: { "test-dni" },
+                      getId: { 1L }, getDeviceNetworkId: { "test-dni" }, getZigbeeId: { "0011223344556677" },
                       currentValue: { Object[] a -> h.current[a[0]] },
                       getDataValue: { String k -> h.data[k] },
                       updateDataValue: { String k, String v -> h.data[k] = v },
