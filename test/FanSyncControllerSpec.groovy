@@ -67,4 +67,84 @@ class FanSyncControllerSpec extends Specification {
         when: ctl.state.token = "not-a-jwt"
         then: !ctl.script.tokenExpired()          // let the server judge it
     }
+
+    // ── Stale cloud status, acknowledgements, redaction ──
+
+    private List<Map> statusCalls = []
+    private List<Map> getFrames() { ctl.frames.collect { new groovy.json.JsonSlurper().parseText(it) } }
+
+    private void connect(List dnis = ["fansync-ABC"]) {
+        ctl.children = dnis.collect { String dni -> [deviceNetworkId: dni, parseStatus: { Map s -> statusCalls << [dni: dni, status: s] }] }
+        ctl.state.putAll([phase: "ready", pending: [:], reqId: 10, deviceNames: [ABC: "West"]])
+    }
+    private static final Map CHILD = [getDataValue: { String k -> "ABC" }, displayName: "West"]
+
+    def "a repeated cloud value is not news, a changed one is"() {
+        given: connect()
+        when: ctl.script.routeStatus("ABC", [H00: 1, H02: 20])
+        then: statusCalls*.status == [[H00: 1, H02: 20]]
+        when: "the cloud repeats itself after an Off"
+        ctl.script.routeStatus("ABC", [H00: 1, H02: 20])
+        then: statusCalls.size() == 1
+        when: "the cloud catches up, then the remote turns the fan on"
+        ctl.script.routeStatus("ABC", [H00: 0, H02: 0])
+        ctl.script.routeStatus("ABC", [H00: 1, H02: 0])
+        then: statusCalls*.status.drop(1) == [[H00: 0, H02: 0], [H00: 1]]
+    }
+
+    def "a child created later still gets the full status"() {
+        given: connect()
+        ctl.script.routeStatus("ABC", [H00: 1, H0B: 1])
+        connect(["fansync-ABC", "fansync-ABC-light"])
+        statusCalls.clear()
+        when: ctl.script.routeStatus("ABC", [H00: 1, H0B: 1])
+        then: statusCalls == [[dni: "fansync-ABC-light", status: [H00: 1, H0B: 1]]]
+    }
+
+    def "an acknowledged command is not resent"() {
+        given: connect()
+        when:
+        ctl.script.componentSet(CHILD, [H00: 0])
+        ctl.script.onReadyMessage([status: "ok", response: "set", id: frames[0].id])
+        ctl.clock += 9000
+        ctl.script.checkAcks()
+        then:
+        frames.size() == 1
+        !ctl.logsMatching("no acknowledgement")
+    }
+
+    def "an unacknowledged command is resent once, then reported"() {
+        given: connect()
+        when: ctl.script.componentSet(CHILD, [H00: 0]); ctl.clock += 9000; ctl.script.checkAcks()
+        then:
+        frames*.data == [[H00: 0], [H00: 0]]
+        frames[0].id != frames[1].id
+        when: ctl.clock += 9000; ctl.script.checkAcks()
+        then:
+        frames.size() == 2
+        ctl.logsMatching("giving up").size() == 1
+        ctl.state.unacked.isEmpty()
+    }
+
+    def "a resend never undoes a newer command"() {
+        given: connect()
+        when:
+        ctl.script.componentSet(CHILD, [H00: 1, H06: 1])
+        ctl.script.componentSet(CHILD, [H00: 0])
+        ctl.script.onReadyMessage([status: "ok", response: "set", id: frames[1].id])
+        ctl.clock += 9000
+        ctl.script.checkAcks()
+        then: frames.last().data == [H06: 1]
+    }
+
+    def "debug logging hides the session token"() {
+        given:
+        def c = new DeviceHarness("fansync-controller.groovy", [logEnable: true])
+        c.state.token = "secret.jwt.value"
+        when: c.script.webSocketStatus("status: open")
+        then:
+        c.frames[0].contains("secret.jwt.value")
+        !c.logsMatching("secret.jwt.value")
+        c.logsMatching("(token hidden)")
+    }
 }

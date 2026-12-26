@@ -1,5 +1,10 @@
 package support
 
+import me.biocomp.hubitat_ci.api.common_api.EventStream
+import me.biocomp.hubitat_ci.api.common_api.InterfaceHelper
+import me.biocomp.hubitat_ci.api.common_api.Mqtt
+import me.biocomp.hubitat_ci.api.common_api.RawSocket
+import me.biocomp.hubitat_ci.api.common_api.WebSocket
 import me.biocomp.hubitat_ci.api.device_api.DeviceExecutor
 import me.biocomp.hubitat_ci.device.HubitatDeviceSandbox
 import me.biocomp.hubitat_ci.validation.Flags
@@ -27,6 +32,8 @@ class DeviceHarness {
     List<Map> scheduled = []
     List<String> logs = []
     def parent
+    List children = []       // what getChildDevices() returns
+    List<String> frames = [] // text sent over the WebSocket
     def script
     Set laggingReads = []   // attributes whose currentValue() keeps its old value after sendEvent (as the hub can)
 
@@ -48,12 +55,15 @@ class DeviceHarness {
                       removeDataValue: { String k -> h.data.remove(k) },
                       updateSetting: { String n, v -> h.settings[n] = (v instanceof Map ? v.value : v) }
                      ] as me.biocomp.hubitat_ci.api.common_api.DeviceWrapper
+        def interfaces = new FakeInterfaces(webSocket: new FakeWebSocket(frames: frames))
         Map impl = [
             getState       : { -> h.state },
             getLog         : { -> log },
             getLocation    : { -> location },
             getDevice      : { -> device },
             getParent      : { -> h.parent },
+            getChildDevices: { -> h.children },
+            getInterfaces  : { -> interfaces },
             now            : { -> h.clock },
             sendEvent      : { Map m -> h.events << m; if (!(m.name in h.laggingReads)) h.current[m.name] = m.value },
             getDataValue   : { String k -> h.data[k] },
@@ -79,4 +89,21 @@ class DeviceHarness {
          getErrorMessage: { -> "HTTP $status" }, getJson: { -> json }, json: json,
          getData: { -> text ?: groovy.json.JsonOutput.toJson(json) }]
     }
+}
+
+/** interfaces.webSocket that records what is sent */
+class FakeWebSocket implements WebSocket {
+    List<String> frames
+    void close() { }
+    void connect(String url) { }
+    void connect(Map options, String url) { }
+    void sendMessage(String message) { frames << message }
+}
+
+class FakeInterfaces implements InterfaceHelper {
+    WebSocket webSocket
+    EventStream eventStream
+    Mqtt mqtt
+    RawSocket rawSocket
+    boolean isSystemTypeOrHubDeveloper(Long id) { false }
 }

@@ -202,7 +202,7 @@ def webSocketStatus(String status) {
 
 def parse(String raw) {
 	state.lastRx = now()
-	if (logEnable) log.debug "WS recv [${state.phase}]: ${raw}"
+	if (logEnable) log.debug "WS recv [${state.phase}]: ${redact(raw)}"
 	def json
 	try { json = new JsonSlurper().parseText(raw) }
 	catch (e) { log.warn "Unparseable WS message: ${raw}"; return }
@@ -257,9 +257,10 @@ private onReadyMessage(Map json) {
 		return
 	}
 	// Responses to our pending get/set requests — matched by id.
-	// Set acks include a fresh data.status, so they confirm state too.
+	// Set acks usually carry no status ({status: "ok", response: "set", id}); if one does, it is applied.
 	if (json?.id != null) {
 		def did = state.pending?.remove(json.id.toString())
+		noteAck(json)
 		if (did && json?.data instanceof Map && (json.data.profile || json.data.fields)) ensureChildren(did, json.data)
 		def status = extractStatus(json)
 		if (did && status) routeStatus(did, status)
@@ -287,7 +288,26 @@ private routeStatus(String did, Map status) {
 		if (logEnable) log.debug "Status for unknown device ${did} — run discoverDevices"
 		return
 	}
-	kids.each { it.parseStatus(status) }
+	kids.each {
+		Map fresh = changedKeys(it.deviceNetworkId as String, status)
+		if (fresh) it.parseStatus(fresh)
+	}
+}
+
+// The cloud can keep returning a fan's old status long after a command took effect (Dec 25 2026:
+// two fans were physically off while every poll still said on). So a reported value counts as news
+// only when it differs from the last value the cloud reported; a repeat never overwrites what a
+// command just set. Tracked per child, so a newly created child still gets the full status.
+private Map changedKeys(String dni, Map status) {
+	Map all = state.lastCloud ?: [:]
+	Map last = all[dni] ?: [:]
+	Map fresh = status.findAll { k, v -> v != null && last[k as String]?.toString() != v.toString() }
+	if (fresh) {
+		fresh.each { k, v -> last[k as String] = v }
+		all[dni] = last
+		state.lastCloud = all
+	}
+	return fresh
 }
 
 // ── Child Management ──────────────────────────────────────────────────────────
@@ -455,10 +475,58 @@ boolean componentSet(cd, Map keys) {
 	if (!did) { log.warn "componentSet: ${cd.displayName} has no fansyncId"; return false }
 	if (state.phase != "ready") { log.warn "componentSet: ${cd.displayName} command dropped — not connected (phase=${state.phase})"; return false }
 	def id = nextReqId()
-	state.pending[id.toString()] = did // set acks carry data.status — route it back
+	state.pending[id.toString()] = did
+	trackSet(id, did, keys)   // before sending, so a fast ack finds it
 	wsSend([id: id, request: "set", device: did, data: keys])
 	return true
 }
+
+// ── Command Acknowledgement ───────────────────────────────────────────────────
+// Every "set" should be acked within a second or so. One that isn't is resent once, then reported.
+
+@groovy.transform.Field static final Integer ACK_TIMEOUT_SECS = 8
+@groovy.transform.Field static final Integer MAX_RESENDS = 1
+
+private void trackSet(id, String did, Map keys) {
+	Map waiting = [:]
+	// A newer command replaces the same keys of an older unacked one, so a resend can't undo it
+	(state.unacked ?: [:]).each { oldId, cmd ->
+		Map left = cmd.did == did ? cmd.keys.findAll { k, v -> !keys.containsKey(k) } : cmd.keys
+		if (left) waiting[oldId] = [did: cmd.did, keys: left, at: cmd.at, resends: cmd.resends]
+	}
+	waiting[id.toString()] = [did: did, keys: keys, at: now(), resends: 0]
+	state.unacked = waiting
+	runIn(ACK_TIMEOUT_SECS, "checkAcks", [overwrite: true])
+}
+
+private void noteAck(Map json) {
+	Map waiting = state.unacked ?: [:]
+	def cmd = waiting.remove(json.id.toString())
+	if (!cmd) return
+	state.unacked = waiting
+	if (json.status != null && json.status != "ok") log.warn "FanSync: ${fanName(cmd.did)} rejected ${cmd.keys}: ${json.status}"
+}
+
+def checkAcks() {
+	Map waiting = [:]
+	(state.unacked ?: [:]).each { id, cmd ->
+		if (now() - (cmd.at as Long) < ACK_TIMEOUT_SECS * 1000L) {
+			waiting[id] = cmd   // sent after this check was scheduled; not due yet
+		} else if ((cmd.resends as Integer) >= MAX_RESENDS || state.phase != "ready") {
+			log.warn "FanSync: no acknowledgement from ${fanName(cmd.did)} for ${cmd.keys}; giving up"
+		} else {
+			log.warn "FanSync: no acknowledgement from ${fanName(cmd.did)} for ${cmd.keys}; resending"
+			def newId = nextReqId()
+			state.pending[newId.toString()] = cmd.did
+			wsSend([id: newId, request: "set", device: cmd.did, data: cmd.keys])
+			waiting[newId.toString()] = [did: cmd.did, keys: cmd.keys, at: now(), resends: (cmd.resends as Integer) + 1]
+		}
+	}
+	state.unacked = waiting
+	if (waiting) runIn(ACK_TIMEOUT_SECS, "checkAcks", [overwrite: true])
+}
+
+private String fanName(did) { state.deviceNames?.get(did) ?: "FanSync ${did}" }
 
 void componentRefresh(cd) {
 	pollDevice(cd.getDataValue("fansyncId"))
@@ -502,9 +570,12 @@ private pollDevice(String did) {
 
 private wsSend(Map payload) {
 	def msg = JsonOutput.toJson(payload)
-	if (logEnable) log.debug "WS send: ${msg}"
+	if (logEnable) log.debug "WS send: ${redact(msg)}"
 	interfaces.webSocket.sendMessage(msg)
 }
+
+// Never write the session token to the hub log
+private String redact(String msg) { state.token ? msg.replace(state.token as String, "(token hidden)") : msg }
 
 // The session token is a JWT — check its exp claim locally so we never burn a
 // WebSocket connect on a token we already know is dead (per tjbaker/homeassistant-fansync).

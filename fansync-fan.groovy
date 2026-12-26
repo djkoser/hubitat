@@ -84,6 +84,8 @@ def logsOff() {
 // ── Commands ──────────────────────────────────────────────────────────────────
 // Each command updates state only if the parent actually sent it; a dropped
 // command (controller disconnected) must not leave a phantom on/off state.
+// Each one reports everything it sent: the cloud's status can lag or stick, and the
+// controller only passes on values the cloud has changed.
 
 def on() {
 	if (!parent.componentSet(device, ["H00": 1])) return
@@ -100,6 +102,7 @@ def setLevel(def level, def duration = null) {
 	def pct = snapSpeed(clamp(toInt(level), 1, 100))
 	if (!parent.componentSet(device, ["H00": 1, "H01": 0, "H02": pct])) return
 	sendEvent(name: "level", value: pct, unit: "%", descriptionText: "${device.displayName} level is ${pct}%")
+	reportRunning(pctToSpeed(pct))
 }
 
 // "auto" = Fanimation's natural breeze mode (H01=1), which varies the speed itself.
@@ -111,6 +114,14 @@ def setSpeed(String speed) {
 	def pct = speedToPct(speed)
 	if (!parent.componentSet(device, ["H00": 1, "H01": 0, "H02": pct])) return
 	state.lastSpeed = speed
+	sendEvent(name: "level", value: pct, unit: "%", descriptionText: "${device.displayName} level is ${pct}%")
+	reportRunning(speed)
+}
+
+// A speed or level command also turns the fan on and ends breeze mode
+private void reportRunning(String speed) {
+	sendEvent(name: "switch", value: "on", descriptionText: "${device.displayName} switch is on")
+	sendEvent(name: "preset", value: "normal", descriptionText: "${device.displayName} preset is normal")
 	sendEvent(name: "speed", value: speed, descriptionText: "${device.displayName} speed is ${speed}")
 }
 
@@ -125,6 +136,7 @@ def cycleSpeed() {
 def setFanDirection(String direction) {
 	if (!parent.componentSet(device, ["H00": 1, "H06": (direction == "reverse") ? 1 : 0])) return
 	sendEvent(name: "fanDirection", value: direction, descriptionText: "${device.displayName} fan direction is ${direction}")
+	sendEvent(name: "switch", value: "on", descriptionText: "${device.displayName} switch is on")
 }
 
 def setPreset(String preset) {

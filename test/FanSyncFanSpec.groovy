@@ -79,6 +79,26 @@ class FanSyncFanSpec extends Specification {
         then: h.last("errorText") == "none"
     }
 
+    def "a level command reports the fan on, with its speed, without waiting for the cloud"() {
+        given: def h = fan()
+        when: h.script.off(); h.script.setLevel(65)
+        then:
+        h.last("switch") == "on"
+        h.last("level") == 65
+        h.last("speed") == "medium"
+        h.last("preset") == "normal"
+    }
+
+    def "a named speed reports on and its level; a direction change reports on"() {
+        given: def h = fan()
+        when: h.script.off(); h.script.setSpeed("high")
+        then:
+        h.last("switch") == "on"
+        h.last("level") == 100
+        when: h.script.off(); h.script.setFanDirection("reverse")
+        then: h.last("switch") == "on"
+    }
+
     def "a dropped command leaves state alone"() {
         given: def h = fan(); connected = false
         when: h.script.on()
