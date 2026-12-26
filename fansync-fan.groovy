@@ -89,12 +89,13 @@ def logsOff() {
 
 def on() {
 	if (!parent.componentSet(device, ["H00": 1])) return
-	sendEvent(name: "switch", value: "on", descriptionText: "${device.displayName} switch is on")
+	reportOn()
 }
 
 def off() {
 	if (!parent.componentSet(device, ["H00": 0])) return
 	sendEvent(name: "switch", value: "off", descriptionText: "${device.displayName} switch is off")
+	reportSpeed("off")   // Google Home reads the speed too: "low" on a stopped fan shows it as running
 }
 
 def setLevel(def level, def duration = null) {
@@ -113,7 +114,6 @@ def setSpeed(String speed) {
 	if (speed == "auto") { setPreset("fresh_air"); return }
 	def pct = speedToPct(speed)
 	if (!parent.componentSet(device, ["H00": 1, "H01": 0, "H02": pct])) return
-	state.lastSpeed = speed
 	sendEvent(name: "level", value: pct, unit: "%", descriptionText: "${device.displayName} level is ${pct}%")
 	reportRunning(speed)
 }
@@ -122,7 +122,25 @@ def setSpeed(String speed) {
 private void reportRunning(String speed) {
 	sendEvent(name: "switch", value: "on", descriptionText: "${device.displayName} switch is on")
 	sendEvent(name: "preset", value: "normal", descriptionText: "${device.displayName} preset is normal")
+	reportSpeed(speed)
+}
+
+// Turned on without naming a speed: the fan resumes the one it had
+private void reportOn() {
+	sendEvent(name: "switch", value: "on", descriptionText: "${device.displayName} switch is on")
+	reportSpeed(runningSpeed((device.currentValue("level") ?: 0) as Integer, device.currentValue("preset") == "fresh_air"))
+}
+
+private void reportSpeed(String speed) {
+	if (speed != "off") state.lastSpeed = speed
 	sendEvent(name: "speed", value: speed, descriptionText: "${device.displayName} speed is ${speed}")
+}
+
+// The cloud reports level 0 for a stopped fan, so 0 means "the last speed it ran at"
+private String runningSpeed(int pct, boolean breeze) {
+	if (breeze) return "auto"
+	if (pct > 0) return pctToSpeed(pct)
+	return (state.lastSpeed && state.lastSpeed != "auto") ? state.lastSpeed : "medium"
 }
 
 def cycleSpeed() {
@@ -136,7 +154,7 @@ def cycleSpeed() {
 def setFanDirection(String direction) {
 	if (!parent.componentSet(device, ["H00": 1, "H06": (direction == "reverse") ? 1 : 0])) return
 	sendEvent(name: "fanDirection", value: direction, descriptionText: "${device.displayName} fan direction is ${direction}")
-	sendEvent(name: "switch", value: "on", descriptionText: "${device.displayName} switch is on")
+	reportOn()
 }
 
 def setPreset(String preset) {
@@ -145,9 +163,7 @@ def setPreset(String preset) {
 	if (!parent.componentSet(device, ["H00": 1, "H01": breeze ? 1 : 0])) return
 	sendEvent(name: "preset", value: preset, descriptionText: "${device.displayName} preset is ${preset}")
 	sendEvent(name: "switch", value: "on", descriptionText: "${device.displayName} switch is on")
-	if (breeze) state.lastSpeed = "auto"
-	def spd = breeze ? "auto" : pctToSpeed((device.currentValue("level") ?: 50) as Integer)
-	sendEvent(name: "speed", value: spd, descriptionText: "${device.displayName} speed is ${spd}")
+	reportSpeed(runningSpeed((device.currentValue("level") ?: 0) as Integer, breeze))
 }
 
 def setHomeShield(String value) {
@@ -193,14 +209,12 @@ void parseStatus(Map status) {
 		sendEvent(name: "preset", value: v, descriptionText: "${dn} preset is ${v}")
 	}
 	boolean breeze = (status["H01"] != null ? status["H01"] : (device.currentValue("preset") == "fresh_air" ? 1 : 0)) == 1
+	int pct = (status["H02"] != null ? status["H02"] : (device.currentValue("level") ?: 0)) as Integer
 	if (status["H02"] != null) {
-		def pct = status["H02"] as Integer
 		sendEvent(name: "level", value: pct, unit: "%", descriptionText: "${dn} level is ${pct}%")
 	}
-	if (status["H01"] != null || status["H02"] != null) {
-		def spd = breeze ? "auto" : pctToSpeed((device.currentValue("level") ?: 0) as Integer)
-		sendEvent(name: "speed", value: spd, descriptionText: "${dn} speed is ${spd}")
-	}
+	boolean running = status["H00"] != null ? status["H00"] == 1 : device.currentValue("switch") != "off"
+	if (["H00", "H01", "H02"].any { status[it] != null }) reportSpeed(running ? runningSpeed(pct, breeze) : "off")
 	if (status["H06"] != null) {
 		def v = status["H06"] == 1 ? "reverse" : "forward"
 		sendEvent(name: "fanDirection", value: v, descriptionText: "${dn} fan direction is ${v}")
@@ -210,8 +224,8 @@ void parseStatus(Map status) {
 		sendEvent(name: "lightSwitch", value: v, descriptionText: "${dn} light is ${v}")
 	}
 	if (status["H0C"] != null) {
-		def pct = status["H0C"] as Integer
-		sendEvent(name: "lightLevel", value: pct, unit: "%", descriptionText: "${dn} light level is ${pct}%")
+		def lightPct = status["H0C"] as Integer
+		sendEvent(name: "lightLevel", value: lightPct, unit: "%", descriptionText: "${dn} light level is ${lightPct}%")
 	}
 	if (status["H0D"] != null) {
 		def v = status["H0D"] == 1 ? "on" : "off"

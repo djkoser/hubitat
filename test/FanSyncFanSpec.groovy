@@ -99,6 +99,37 @@ class FanSyncFanSpec extends Specification {
         then: h.last("switch") == "on"
     }
 
+    def "off reports speed off; on resumes the speed the fan had"() {
+        given: def h = fan()
+        h.script.setLevel(80)
+        when: "Google turns a fan off through its speed"
+        h.script.setSpeed("off")
+        then:
+        sent.last() == [H00: 0]
+        h.last("switch") == "off"
+        h.last("speed") == "off"
+        when: h.script.on()
+        then: h.last("speed") == "medium-high"
+        when: "the cloud zeroes the level of a stopped fan"
+        h.script.off(); h.script.parseStatus([H00: 0, H02: 0]); h.script.on()
+        then:
+        h.last("switch") == "on"
+        h.last("speed") == "medium-high"
+    }
+
+    def "cloud status keeps speed in step with power"() {
+        given: def h = fan()
+        when: h.script.parseStatus([H00: 1, H01: 0, H02: 65])
+        then: h.last("speed") == "medium"
+        when: h.script.parseStatus([H00: 0])
+        then: h.last("speed") == "off"
+        when: "a level arrives while the fan is off"
+        h.script.parseStatus([H02: 35])
+        then: h.last("speed") == "off"
+        when: h.script.parseStatus([H00: 1])
+        then: h.last("speed") == "low"
+    }
+
     def "a dropped command leaves state alone"() {
         given: def h = fan(); connected = false
         when: h.script.on()
