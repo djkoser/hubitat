@@ -1,11 +1,11 @@
 {
   "packageName": "David Koser's Hubitat Apps & Drivers",
   "author": "David Koser",
-  "version": "1.46.0",
+  "version": "1.47.0",
   "minimumHEVersion": "2.2.0",
   "documentationLink": "https://github.com/djkoser/hubitat/blob/main/README.md",
   "communityLink": "",
-  "dateReleased": "2026-12-24",
+  "dateReleased": "2026-12-25",
   "category": "Convenience",
   "tags": [
     "Climate Control",
@@ -19,7 +19,7 @@
       "id": "27d10859-35d3-45ac-815c-d5ca4eec8ccf",
       "name": "ERV Auto Controller",
       "namespace": "djkoser",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/erv-auto-controller.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/erv-auto-controller.groovy",
       "required": false,
       "oauth": false
     },
@@ -27,7 +27,7 @@
       "id": "da1ae03b-c33d-45a1-99fb-e750126c96fc",
       "name": "Safety Monitor",
       "namespace": "djkoser",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/safety-monitor.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/safety-monitor.groovy",
       "required": false,
       "oauth": false
     },
@@ -35,7 +35,7 @@
       "id": "82232794-f85f-480e-95d6-bb4c87d7dfd0",
       "name": "Sensor Window Trigger",
       "namespace": "djkoser",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/sensor-window-trigger.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/sensor-window-trigger.groovy",
       "required": false,
       "oauth": false
     },
@@ -43,7 +43,7 @@
       "id": "3bcdfbf0-efb4-41e4-9114-7721166f8917",
       "name": "Bathroom Humidity Fans",
       "namespace": "djkoser",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/bathroom-humidity-fans.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/bathroom-humidity-fans.groovy",
       "required": false,
       "oauth": false
     },
@@ -51,7 +51,7 @@
       "id": "74c9e6d9-4a6a-4353-8a8a-13cdeb82c198",
       "name": "Chromecast Reconnect",
       "namespace": "djkoser",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/chromecast-reconnect.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/chromecast-reconnect.groovy",
       "required": false,
       "oauth": false
     },
@@ -59,7 +59,7 @@
       "id": "6a351bed-df5e-4abe-80bd-c5730a0ce2ce",
       "name": "Lock Codes",
       "namespace": "djkoser",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/lock-codes.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/lock-codes.groovy",
       "required": false,
       "oauth": false
     },
@@ -67,7 +67,7 @@
       "id": "d86be928-c074-4441-bb08-6ba9b2f9ea22",
       "name": "Garage Doors",
       "namespace": "djkoser",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/garage-doors.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/garage-doors.groovy",
       "required": false,
       "oauth": false
     },
@@ -75,7 +75,7 @@
       "id": "d3766659-7ab3-45cc-bb0d-b51d18563185",
       "name": "Scenes",
       "namespace": "djkoser",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/scenes.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/scenes.groovy",
       "required": false,
       "oauth": false
     },
@@ -83,7 +83,7 @@
       "id": "63253e22-6b06-4f68-9c01-279f8d8db21a",
       "name": "Door Activity",
       "namespace": "djkoser",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/door-activity.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/door-activity.groovy",
       "required": false,
       "oauth": false
     }
@@ -93,70 +93,70 @@
       "id": "4cb21fb7-aa3b-4dba-a996-2e7feccde578",
       "name": "FanSync Controller",
       "namespace": "fansync",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/fansync-controller.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/fansync-controller.groovy",
       "required": false
     },
     {
       "id": "64169271-a13c-42d7-98c4-695e35ac768c",
       "name": "FanSync Fan",
       "namespace": "fansync",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/fansync-fan.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/fansync-fan.groovy",
       "required": false
     },
     {
       "id": "a176beb7-49c6-4e65-b780-96c084d5d790",
       "name": "FanSync Light",
       "namespace": "fansync",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/fansync-light.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/fansync-light.groovy",
       "required": false
     },
     {
       "id": "ddbe6090-23aa-4977-9312-8a3670f9b619",
       "name": "IKEA Tradfri Remote Control (E1810) - Power Hold",
       "namespace": "djkoser",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/ikea-e1810-power-hold.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/ikea-e1810-power-hold.groovy",
       "required": false
     },
     {
       "id": "fbab1a7a-e5bb-4d03-afb7-510344748b3b",
       "name": "AirGradient Local",
       "namespace": "djkoser",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/airgradient-local.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/airgradient-local.groovy",
       "required": false
     },
     {
       "id": "7f252258-fae5-46c7-bedf-cb01f691dbb9",
       "name": "ERV Status",
       "namespace": "djkoser",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/erv-status.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/erv-status.groovy",
       "required": false
     },
     {
       "id": "29048f1d-ac88-4f85-887a-09e45ad7b99b",
       "name": "Safety Status",
       "namespace": "djkoser",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/safety-status.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/safety-status.groovy",
       "required": false
     },
     {
       "id": "488833fb-23b1-40d0-a7d2-cfbaf402c3c4",
       "name": "Garage Door",
       "namespace": "djkoser",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/garage-door.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/garage-door.groovy",
       "required": false
     },
     {
       "id": "00055b30-cf63-4069-8f02-4cd727e80e9a",
       "name": "Stove Catalyst Probe",
       "namespace": "djkoser",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/stove-catalyst-probe.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/stove-catalyst-probe.groovy",
       "required": false
     },
     {
       "id": "71517384-e41c-473e-a7e9-ac34c8d0855b",
       "name": "Door Activity Status",
       "namespace": "djkoser",
-      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.46.0/door-activity-status.groovy",
+      "location": "https://raw.githubusercontent.com/djkoser/hubitat/refs/tags/v1.47.0/door-activity-status.groovy",
       "required": false
     }
   ]
